@@ -400,12 +400,17 @@ function renderOrderInspector(){
   const area={all:'у поточних замовленнях та архіві',current:'у поточних замовленнях',archive:'в архіві'}[state.scope];
   summary.textContent=hits.length?'Номер '+number+' знайдено '+area+'. Збігів: '+hits.length+'.':'Номер '+number+' не знайдено '+area+'.';
   results.innerHTML=hits.map(hit=>'<article class="card inspector-result"><span class="tag">'+(hit.archived?'Архів':'Поточне замовлення')+(hit.common?' · Спільна витрата':'')+'</span><h3>'+esc(hit.number)+'</h3><p><b>Замовлення:</b> '+esc(hit.order)+'</p><p><b>Матеріал / витрата:</b> '+esc(hit.material)+'</p><p><b>Сума:</b> '+(hit.amount===null?'Не вказана':esc(money(hit.amount,hit.currency)))+'</p></article>').join('');
-  for(const card of results.children){
+  for(const [index,card] of Array.from(results.children).entries()){
+   if(!/^\d{4,12}$/.test(number))continue;
+   const project=orders.find(order=>order?.id===hits[index].orderId);
    const button=document.createElement('button');
    button.type='button';
-   button.textContent='Файл номера для переглядача';
+   button.textContent='Експортувати матеріали й номери для переглядача';
    button.onclick=()=>{
-    const file=new Blob([JSON.stringify({orderNumber:number})],{type:'application/json'});
+    const materials=(project?.costs?.rows||[])
+     .map(row=>({name:String(row?.name??'').trim(),number:String(row?.number??'').trim()}))
+     .filter(row=>row.name&&row.number);
+    const file=new Blob([JSON.stringify({orderNumber:number,materials})],{type:'application/json'});
     const url=URL.createObjectURL(file),link=document.createElement('a');
     link.href=url;link.download='viyar-order.json';
     document.body.append(link);link.click();link.remove();
