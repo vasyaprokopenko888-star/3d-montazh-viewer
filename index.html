@@ -1845,6 +1845,29 @@ const materialsDialog=document.createElement('dialog');
 materialsDialog.setAttribute('aria-label','Матеріали');
 materialsDialog.style.cssText='width:min(540px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto;position:fixed;inset:0;margin:auto;z-index:25;background:rgba(255,255,255,.82);border:1px solid #aeb8b2;border-radius:10px';
 document.body.append(materialsDialog);
+let materialsDrag;
+materialsDialog.addEventListener('pointerdown',event=>{
+ if(!event.isPrimary||event.button!==0||event.target.closest('button,input,select,textarea,a'))return;
+ const {left,top}=materialsDialog.getBoundingClientRect();
+ const x=event.clientX-left,y=event.clientY-top;
+ if(x>=materialsDialog.clientLeft+materialsDialog.clientWidth||
+    y>=materialsDialog.clientTop+materialsDialog.clientHeight)return;
+ event.preventDefault();
+ window.getSelection()?.removeAllRanges();
+ materialsDrag={id:event.pointerId,x,y};
+ materialsDialog.setPointerCapture(event.pointerId);
+ materialsDialog.style.cursor='grabbing';
+});
+materialsDialog.addEventListener('pointermove',event=>{
+ if(materialsDrag?.id===event.pointerId){
+  positionMaterialsDialog(event.clientX-materialsDrag.x,event.clientY-materialsDrag.y);
+ }
+});
+materialsDialog.addEventListener('lostpointercapture',event=>{
+ if(materialsDrag?.id!==event.pointerId)return;
+ materialsDrag=undefined;
+ materialsDialog.style.cursor='';
+});
 function positionMaterialsDialog(left,top){
  const {width,height}=materialsDialog.getBoundingClientRect();
  const viewport=document.documentElement;
@@ -1894,18 +1917,6 @@ materialsButton.onclick=async()=>{
  const title=document.createElement('h2');
  title.textContent='Матеріали';
  title.style.cssText='cursor:grab;touch-action:none;user-select:none';
- let drag;
- title.onpointerdown=event=>{
-  if(!event.isPrimary||event.button!==0)return;
-  const {left,top}=materialsDialog.getBoundingClientRect();
-  drag={id:event.pointerId,x:event.clientX-left,y:event.clientY-top};
-  title.setPointerCapture(event.pointerId);
-  title.style.cursor='grabbing';
- };
- title.onpointermove=event=>{
-  if(drag?.id===event.pointerId)positionMaterialsDialog(event.clientX-drag.x,event.clientY-drag.y);
- };
- title.onlostpointercapture=()=>{drag=undefined;title.style.cursor='grab';};
  const close=document.createElement('button');
  close.type='button';
  close.textContent='Закрити';
