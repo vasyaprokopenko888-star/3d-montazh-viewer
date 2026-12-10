@@ -1816,21 +1816,62 @@ async function readViyarHardware(entries){
 }
 async function readViyarOrder(entries){
  const links=entries.filter(entry=>/(^|[\\/])viyar-order\.json$/i.test(entry.path));
- let orderNumber='',orderWarning='';
+ let orderNumber='',orderWarning='',materials=[];
  if(links.length){
   try{
-   if(links.length!==1||links[0].file.size>4096)throw Error();
+   if(links.length!==1||links[0].file.size>1024*1024)throw Error();
    const data=JSON.parse(await links[0].file.text());
    if(typeof data.orderNumber!=='string'||!/^\d{4,12}$/.test(data.orderNumber))throw Error();
+   if(data.materials!==undefined){
+    if(!Array.isArray(data.materials)||!data.materials.every(row=>typeof row?.name==='string'&&typeof row.number==='string'))throw Error();
+    materials=data.materials;
+   }
    orderNumber=data.orderNumber;
   }catch{orderWarning='Не вдалося прочитати номер із viyar-order.json.';}
  }
- return {orderNumber,orderWarning};
+ return {orderNumber,orderWarning,materials};
 }
 async function projectHardwareCSV(entries){const matches=[];for(const e of entries.filter(e=>/\.csv$/i.test(e.path))){if(e.file.size>4*1024*1024)throw Error('CSV більший за 4 МБ');const rows=parseHardwareCSV(await e.file.text());if(rows!==null)matches.push({path:e.path,rows});}if(matches.length>1)throw Error('У ZIP кілька специфікацій фурнітури. Залиште одну актуальну CSV.');return matches[0]||null;}
 
 const hardwareButton=document.createElement('button');hardwareButton.textContent='Фурнітура проєкту';hardwareButton.style.width='100%';moduleSwitch.after(hardwareButton);hardwareButton.id='hardware-button';
 const hardwareDialog=document.createElement('dialog');hardwareDialog.id='hardware-dialog';hardwareDialog.setAttribute('aria-label','Фурнітура проєкту');document.body.append(hardwareDialog);
+const materialsButton=document.createElement('button');
+materialsButton.type='button';
+materialsButton.textContent='Матеріали та витрати';
+materialsButton.style.width='100%';
+hardwareButton.after(materialsButton);
+const materialsDialog=document.createElement('dialog');
+materialsDialog.setAttribute('aria-label','Матеріали та витрати');
+materialsDialog.style.cssText='width:min(540px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto';
+document.body.append(materialsDialog);
+materialsButton.onclick=async()=>{
+ const entries=currentProject;
+ const {materials,orderWarning}=await readViyarOrder(entries);
+ if(entries!==currentProject)return;
+ const title=document.createElement('h2');
+ title.textContent='Матеріали та витрати';
+ const close=document.createElement('button');
+ close.type='button';
+ close.textContent='Закрити';
+ close.onclick=()=>materialsDialog.close();
+ materialsDialog.replaceChildren(title,close);
+ if(materials.length){
+  const list=document.createElement('ul');
+  for(const row of materials){
+   const item=document.createElement('li');
+   const number=document.createElement('strong');
+   number.textContent=row.number;
+   item.append(row.name+' · ',number);
+   list.append(item);
+  }
+  materialsDialog.append(list);
+ }else{
+  const note=document.createElement('p');
+  note.textContent=orderWarning||'Додайте файл viyar-order.json із Майстер‑плану до ZIP проєкту або через «Додати файли ВіЯр».';
+  materialsDialog.append(note);
+ }
+ if(!materialsDialog.open)materialsDialog.showModal();
+};
 hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}hardwareDialog.append(heading,close,note);
 if(model){
  const addFiles=document.createElement('button');
