@@ -1845,11 +1845,6 @@ const materialsDialog=document.createElement('dialog');
 materialsDialog.setAttribute('aria-label','Матеріали та витрати');
 materialsDialog.style.cssText='width:min(540px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto';
 document.body.append(materialsDialog);
-function modelMaterialNames(panelParts){
- const names=panelParts.flatMap(part=>(part.materials||[]).map(material=>material.name.trim()));
- return [...new Set(names.filter(name=>name&&name!=='Без назви'))]
-  .sort((a,b)=>a.localeCompare(b,'uk',{numeric:true}));
-}
 materialsButton.onclick=async()=>{
  const entries=currentProject;
  const {materials,orderWarning}=await readViyarOrder(entries);
@@ -1878,23 +1873,6 @@ materialsButton.onclick=async()=>{
  }else{
   const note=document.createElement('p');
   note.textContent=orderWarning||'Додайте файл viyar-order.json із Майстер‑плану до ZIP проєкту або через «Додати файли ВіЯр».';
-  materialsDialog.append(note);
- }
- const modelNames=modelMaterialNames(parts);
- const modelHeading=document.createElement('h3');
- modelHeading.textContent='Матеріали панелей із 3D-моделі';
- materialsDialog.append(modelHeading);
- if(modelNames.length){
-  const list=document.createElement('ul');
-  for(const name of modelNames){
-   const item=document.createElement('li');
-   item.textContent=name;
-   list.append(item);
-  }
-  materialsDialog.append(list);
- }else{
-  const note=document.createElement('p');
-  note.textContent='У завантаженій моделі немає назв матеріалів панелей.';
   materialsDialog.append(note);
  }
  if(!materialsDialog.open)materialsDialog.showModal();
