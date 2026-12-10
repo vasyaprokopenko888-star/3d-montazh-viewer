@@ -1845,6 +1845,31 @@ const materialsDialog=document.createElement('dialog');
 materialsDialog.setAttribute('aria-label','Матеріали та витрати');
 materialsDialog.style.cssText='width:min(540px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto';
 document.body.append(materialsDialog);
+function createViyarImportButton(dialog,note,refresh){
+ const model=root;
+ const addFiles=document.createElement('button');
+ addFiles.type='button';
+ addFiles.textContent='Додати файли ВіЯр';
+ const picker=document.createElement('input');
+ picker.type='file';picker.accept='.csv,.json';picker.multiple=true;
+ addFiles.onclick=()=>picker.click();
+ picker.onchange=async()=>{
+  if(root!==model)return;
+  const entries=currentProject;
+  const incoming=Array.from(picker.files).flatMap(file=>{
+   const name=file.name.replace(/ \(\d+\)(?=\.[^.]+$)/,'').toLowerCase();
+   return ['furniturelist.csv','viyar-order.json'].includes(name)?[{path:name,file}]:[];
+  });
+  if(!incoming.length){note.textContent='Виберіть furnitureList.csv або viyar-order.json.';return;}
+  const names=new Set(incoming.map(entry=>entry.path.toLowerCase()));
+  const candidate=entries.filter(entry=>!names.has(entry.path.split(/[\\/]/).at(-1).toLowerCase())).concat(incoming);
+  try{const order=await readViyarOrder(candidate);if(order.orderWarning)throw Error(order.orderWarning);await readViyarHardware(candidate);}catch(e){note.textContent=e.message;return;}
+  if(root!==model||entries!==currentProject)return;
+  currentProject=candidate;
+  if(dialog.open)refresh();
+ };
+ return addFiles;
+}
 materialsButton.onclick=async()=>{
  const entries=currentProject;
  const {materials,orderWarning}=await readViyarOrder(entries);
@@ -1855,7 +1880,13 @@ materialsButton.onclick=async()=>{
  close.type='button';
  close.textContent='Закрити';
  close.onclick=()=>materialsDialog.close();
- materialsDialog.replaceChildren(title,close);
+ const status=document.createElement('p');
+ status.setAttribute('role','status');
+ const addFiles=createViyarImportButton(materialsDialog,status,materialsButton.onclick);
+ const actions=document.createElement('div');
+ actions.className='row';
+ actions.append(addFiles,close);
+ materialsDialog.replaceChildren(title,actions,status);
  if(materials.length){
   const list=document.createElement('ul');
   for(const row of materials){
@@ -1879,25 +1910,7 @@ materialsButton.onclick=async()=>{
 };
 hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}hardwareDialog.append(heading,close,note);
 if(model){
- const addFiles=document.createElement('button');
- addFiles.textContent='Додати файли ВіЯр';
- const picker=document.createElement('input');
- picker.type='file';picker.accept='.csv,.json';picker.multiple=true;
- addFiles.onclick=()=>picker.click();
- picker.onchange=async()=>{
-  if(root!==model)return;
-  const incoming=Array.from(picker.files).flatMap(file=>{
-   const name=file.name.replace(/ \(\d+\)(?=\.[^.]+$)/,'').toLowerCase();
-   return ['furniturelist.csv','viyar-order.json'].includes(name)?[{path:name,file}]:[];
-  });
-  if(!incoming.length){note.textContent='Виберіть furnitureList.csv або viyar-order.json.';return;}
-  const names=new Set(incoming.map(entry=>entry.path.toLowerCase()));
-  const candidate=currentProject.filter(entry=>!names.has(entry.path.split(/[\\/]/).at(-1).toLowerCase())).concat(incoming);
-  try{const order=await readViyarOrder(candidate);if(order.orderWarning)throw Error(order.orderWarning);await readViyarHardware(candidate);}catch(e){note.textContent=e.message;return;}
-  if(root!==model)return;
-  currentProject=candidate;
-  hardwareButton.click();
- };
+ const addFiles=createViyarImportButton(hardwareDialog,note,hardwareButton.onclick);
  hardwareDialog.append(addFiles);
  if(!specification&&!csvError)note.textContent=orderLink.orderNumber?'Номер ВіЯр додано: № '+orderLink.orderNumber+'. Для списку й фото додайте furnitureList.csv.':(orderLink.orderWarning||'У відкритому проєкті немає furnitureList.csv. Нижче показано дані з 3D-моделі.');
 }if(specification?.source==='viyar')note.textContent='Замовлено у ВіЯр'+(specification.orderNumber?' · № '+specification.orderNumber:'')+(specification.orderWarning?' · '+specification.orderWarning:'');else if(specification)note.textContent='Специфікація зі SketchUp: '+specification.path+'. Показано дані CSV без додавання підрахунків геометрії.';else if(csvError)note.textContent='CSV не прочитано: '+csvError+' Нижче — лише розпізнавання геометрії.';const rows=specification?specification.rows:collectHardware(root);if(!rows.length){const p=document.createElement('p');p.textContent=root?'Не знайдено компонентів із назвами фурнітури.':'Спочатку відкрийте проєкт.';hardwareDialog.append(p);}else{const table=document.createElement('table');const head=table.createTHead().insertRow();for(const t of (specification?.source==='viyar'?['Фото','Назва','Кількість','Артикул']:specification?['Назва','Кількість','Артикул','Постачальник']:['Назва компонента','Тип','Кількість'])){const th=document.createElement('th');th.textContent=t;head.append(th);}const body=table.createTBody();for(const item of rows){const row=body.insertRow();
