@@ -1838,18 +1838,35 @@ const hardwareButton=document.createElement('button');hardwareButton.textContent
 const hardwareDialog=document.createElement('dialog');hardwareDialog.id='hardware-dialog';hardwareDialog.setAttribute('aria-label','Фурнітура проєкту');document.body.append(hardwareDialog);
 const materialsButton=document.createElement('button');
 materialsButton.type='button';
-materialsButton.textContent='Матеріали та витрати';
+materialsButton.textContent='Матеріали';
 materialsButton.style.width='100%';
 hardwareButton.after(materialsButton);
 const materialsDialog=document.createElement('dialog');
-materialsDialog.setAttribute('aria-label','Матеріали та витрати');
-materialsDialog.style.cssText='width:min(540px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto';
+materialsDialog.setAttribute('aria-label','Матеріали');
+materialsDialog.style.cssText='width:min(540px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto;position:fixed;inset:0;margin:auto;z-index:25;background:rgba(255,255,255,.82);border:1px solid #aeb8b2;border-radius:10px';
 document.body.append(materialsDialog);
-function createViyarImportButton(dialog,note,refresh){
+function positionMaterialsDialog(left,top){
+ const {width,height}=materialsDialog.getBoundingClientRect();
+ const viewport=document.documentElement;
+ materialsDialog.style.inset='auto';
+ materialsDialog.style.margin='0';
+ materialsDialog.style.left=Math.max(0,Math.min(left,viewport.clientWidth-width))+'px';
+ materialsDialog.style.top=Math.max(0,Math.min(top,viewport.clientHeight-height))+'px';
+}
+function keepMaterialsDialogOnscreen(){
+ if(!materialsDialog.open||!materialsDialog.style.left)return;
+ const {left,top}=materialsDialog.getBoundingClientRect();
+ positionMaterialsDialog(left,top);
+}
+window.addEventListener('resize',keepMaterialsDialogOnscreen);
+materialsDialog.addEventListener('keydown',event=>{
+ if(event.key==='Escape'){event.stopPropagation();materialsDialog.close();}
+});
+function createViyarImportButton(dialog,note,refresh,label='Додати файли ВіЯр'){
  const model=root;
  const addFiles=document.createElement('button');
  addFiles.type='button';
- addFiles.textContent='Додати файли ВіЯр';
+ addFiles.textContent=label;
  const picker=document.createElement('input');
  picker.type='file';picker.accept='.csv,.json';picker.multiple=true;
  addFiles.onclick=()=>picker.click();
@@ -1875,14 +1892,27 @@ materialsButton.onclick=async()=>{
  const {materials,orderWarning}=await readViyarOrder(entries);
  if(entries!==currentProject)return;
  const title=document.createElement('h2');
- title.textContent='Матеріали та витрати';
+ title.textContent='Матеріали';
+ title.style.cssText='cursor:grab;touch-action:none;user-select:none';
+ let drag;
+ title.onpointerdown=event=>{
+  if(!event.isPrimary||event.button!==0)return;
+  const {left,top}=materialsDialog.getBoundingClientRect();
+  drag={id:event.pointerId,x:event.clientX-left,y:event.clientY-top};
+  title.setPointerCapture(event.pointerId);
+  title.style.cursor='grabbing';
+ };
+ title.onpointermove=event=>{
+  if(drag?.id===event.pointerId)positionMaterialsDialog(event.clientX-drag.x,event.clientY-drag.y);
+ };
+ title.onlostpointercapture=()=>{drag=undefined;title.style.cursor='grab';};
  const close=document.createElement('button');
  close.type='button';
  close.textContent='Закрити';
  close.onclick=()=>materialsDialog.close();
  const status=document.createElement('p');
  status.setAttribute('role','status');
- const addFiles=createViyarImportButton(materialsDialog,status,materialsButton.onclick);
+ const addFiles=createViyarImportButton(materialsDialog,status,materialsButton.onclick,'Додати файли');
  const actions=document.createElement('div');
  actions.className='row';
  actions.append(addFiles,close);
@@ -1903,10 +1933,11 @@ materialsButton.onclick=async()=>{
   materialsDialog.append(list);
  }else{
   const note=document.createElement('p');
-  note.textContent=orderWarning||'Додайте файл viyar-order.json із Майстер‑плану до ZIP проєкту або через «Додати файли ВіЯр».';
+  note.textContent=orderWarning||'Додайте файл viyar-order.json із Майстер‑плану до ZIP проєкту або через «Додати файли».';
   materialsDialog.append(note);
  }
- if(!materialsDialog.open)materialsDialog.showModal();
+ if(!materialsDialog.open)materialsDialog.show();
+ keepMaterialsDialogOnscreen();
 };
 hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}hardwareDialog.append(heading,close,note);
 if(model){
