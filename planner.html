@@ -391,21 +391,25 @@ function viewerOrderNumbers(rows){
  const hardware=rows.filter(row=>/фурнітур/iu.test(String(row?.name??''))).flatMap(numbers);
  return [...new Set(hardware.length?hardware:rows.flatMap(numbers))];
 }
-function exportViewerOrder(rows,orderNumber){
+function exportViewerOrder(rows,orderNumber=''){
+ const materials=rows.flatMap(row=>{
+  const name=String(row?.name??'').trim();
+  const number=String(row?.number??'').trim();
+  const detail=String(row?.detail??'').trim();
+  const hasAmount=String(row?.amount??'').trim()!=='';
+  return name&&(detail||number||hasAmount||!standardMaterials.includes(name))?[{name,number,detail}]:[];
+ });
  if(!orderNumber){
   const candidates=viewerOrderNumbers(rows);
-  if(!candidates.length){toast('У матеріалах і витратах немає номера замовлення для експорту.');return;}
   if(candidates.length===1)orderNumber=candidates[0];
-  else{
+  else if(candidates.length>1){
    const answer=prompt('Який із наявних номерів показувати в розділі «Фурнітура проєкту»?\n'+candidates.join(', '),candidates[0]);
    if(answer===null)return;
    orderNumber=inspectorNumber(answer);
    if(!candidates.includes(orderNumber)){toast('Виберіть номер зі списку.');return;}
   }
  }
- const materials=rows
-  .map(row=>({name:String(row?.name??'').trim(),number:String(row?.number??'').trim()}))
-  .filter(row=>row.name&&row.number);
+ if(!orderNumber&&!materials.length){toast('У замовленні немає матеріалів для експорту.');return;}
  const file=new Blob([JSON.stringify({orderNumber,materials})],{type:'application/json'});
  const url=URL.createObjectURL(file),link=document.createElement('a');
  link.href=url;link.download='viyar-order.json';
