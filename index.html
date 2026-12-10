@@ -1812,6 +1812,9 @@ async function readViyarHardware(entries){
  if(!header.test(source))throw Error('Очікувані стовпці ВіЯр: Код;Кількість;Назва.');
  const rows=parseHardwareCSV(source.replace(header,'$1Артикул$2'));
  if(!rows||rows.some(item=>!item.article))throw Error('Не вдалося прочитати артикули ВіЯр.');
+ return {path:files[0].path,rows,source:'viyar',...await readViyarOrder(entries)};
+}
+async function readViyarOrder(entries){
  const links=entries.filter(entry=>/(^|[\\/])viyar-order\.json$/i.test(entry.path));
  let orderNumber='',orderWarning='';
  if(links.length){
@@ -1822,13 +1825,13 @@ async function readViyarHardware(entries){
    orderNumber=data.orderNumber;
   }catch{orderWarning='Не вдалося прочитати номер із viyar-order.json.';}
  }
- return {path:files[0].path,rows,source:'viyar',orderNumber,orderWarning};
+ return {orderNumber,orderWarning};
 }
 async function projectHardwareCSV(entries){const matches=[];for(const e of entries.filter(e=>/\.csv$/i.test(e.path))){if(e.file.size>4*1024*1024)throw Error('CSV більший за 4 МБ');const rows=parseHardwareCSV(await e.file.text());if(rows!==null)matches.push({path:e.path,rows});}if(matches.length>1)throw Error('У ZIP кілька специфікацій фурнітури. Залиште одну актуальну CSV.');return matches[0]||null;}
 
 const hardwareButton=document.createElement('button');hardwareButton.textContent='Фурнітура проєкту';hardwareButton.style.width='100%';moduleSwitch.after(hardwareButton);hardwareButton.id='hardware-button';
 const hardwareDialog=document.createElement('dialog');hardwareDialog.id='hardware-dialog';hardwareDialog.setAttribute('aria-label','Фурнітура проєкту');document.body.append(hardwareDialog);
-hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';hardwareDialog.append(heading,close,note);
+hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';hardwareDialog.append(heading,close,note);
 if(model){
  const addFiles=document.createElement('button');
  addFiles.textContent='Додати файли ВіЯр';
@@ -1837,17 +1840,20 @@ if(model){
  addFiles.onclick=()=>picker.click();
  picker.onchange=async()=>{
   if(root!==model)return;
-  const incoming=Array.from(picker.files).filter(file=>/^(?:furnitureList\.csv|viyar-order\.json)$/i.test(file.name)).map(file=>({path:file.name,file}));
+  const incoming=Array.from(picker.files).flatMap(file=>{
+   const name=file.name.replace(/ \(\d+\)(?=\.[^.]+$)/,'').toLowerCase();
+   return ['furniturelist.csv','viyar-order.json'].includes(name)?[{path:name,file}]:[];
+  });
   if(!incoming.length){note.textContent='Виберіть furnitureList.csv або viyar-order.json.';return;}
   const names=new Set(incoming.map(entry=>entry.path.toLowerCase()));
   const candidate=currentProject.filter(entry=>!names.has(entry.path.split(/[\\/]/).at(-1).toLowerCase())).concat(incoming);
-  try{await readViyarHardware(candidate);}catch(e){note.textContent=e.message;return;}
+  try{const order=await readViyarOrder(candidate);if(order.orderWarning)throw Error(order.orderWarning);await readViyarHardware(candidate);}catch(e){note.textContent=e.message;return;}
   if(root!==model)return;
   currentProject=candidate;
   hardwareButton.click();
  };
  hardwareDialog.append(addFiles);
- if(!specification&&!csvError)note.textContent='У відкритому проєкті немає furnitureList.csv. Нижче показано дані з 3D-моделі.';
+ if(!specification&&!csvError)note.textContent=orderLink.orderNumber?'Номер ВіЯр додано: № '+orderLink.orderNumber+'. Для списку й фото додайте furnitureList.csv.':(orderLink.orderWarning||'У відкритому проєкті немає furnitureList.csv. Нижче показано дані з 3D-моделі.');
 }if(specification?.source==='viyar')note.textContent='Замовлено у ВіЯр'+(specification.orderNumber?' · № '+specification.orderNumber:'')+(specification.orderWarning?' · '+specification.orderWarning:'');else if(specification)note.textContent='Специфікація зі SketchUp: '+specification.path+'. Показано дані CSV без додавання підрахунків геометрії.';else if(csvError)note.textContent='CSV не прочитано: '+csvError+' Нижче — лише розпізнавання геометрії.';const rows=specification?specification.rows:collectHardware(root);if(!rows.length){const p=document.createElement('p');p.textContent=root?'Не знайдено компонентів із назвами фурнітури.':'Спочатку відкрийте проєкт.';hardwareDialog.append(p);}else{const table=document.createElement('table');const head=table.createTHead().insertRow();for(const t of (specification?.source==='viyar'?['Фото','Назва','Кількість','Артикул']:specification?['Назва','Кількість','Артикул','Постачальник']:['Назва компонента','Тип','Кількість'])){const th=document.createElement('th');th.textContent=t;head.append(th);}const body=table.createTBody();for(const item of rows){const row=body.insertRow();
  if(specification?.source==='viyar'){
   const photo=row.insertCell();
