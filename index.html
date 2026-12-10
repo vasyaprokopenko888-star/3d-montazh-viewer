@@ -360,7 +360,7 @@ function resetDrawerMask(restore=true){if(restore){for(const p of drawerHiddenPa
 function updateDrawerToggle(){if(drawersMasked){for(const p of drawerHiddenParts)setHidden(p,true);for(const o of drawerHiddenObjects.keys())o.visible=false;}if(typeof drawerToggle==='undefined')return;const plan=cachedDrawerPlan(),label=tr(drawersMasked?'Показати шухляди':'Приховати шухляди');drawerToggle.disabled=!root||!drawersMasked&&!plan.panels.size&&!plan.objects.size;drawerToggle.title=label;drawerToggle.setAttribute('aria-label',label);drawerToggle.setAttribute('aria-pressed',String(drawersMasked));}
 function toggleDrawers(){if(drawersMasked)resetDrawerMask();else{const plan=cachedDrawerPlan();for(const p of plan.panels){if(p.hidden||activeModule&&p.module!==activeModule)continue;drawerHiddenParts.add(p);setHidden(p,true);if(selection.delete(p))for(const m of p.meshes)m.material=normalMaterial(m);}for(const o of plan.objects){if(!visibleForMeasure(o))continue;drawerHiddenObjects.set(o,o.visible);o.visible=false;}drawersMasked=drawerHiddenParts.size>0||drawerHiddenObjects.size>0;selected=[...selection].at(-1)||null;showMaterials();}refresh();invalidate();}
 
-const facadeNameRE=/(?<![\p{L}\p{N}])(?:фасад(?:и|ів)?|facades?|fronts?|dvířka)(?![\p{L}\p{N}])/iu;let activeRemote=null,activeShare=null;
+const facadeNameRE=/(?<![\p{L}\p{N}])(?:фасад(?:и|ів)?|facades?|fronts?|dvířka)(?![\p{L}\p{N}])/iu;let activeRemote=null,activeShare=null,shareFilesChanged=false;
 const isolatedExtras=new Map();let isolated=false;
 let viewDirection=new THREE.Vector3(1,.7,1.35).normalize();
 const serviceRE=/(?:_?ABF[\s_.-]*(?:label|hole|drill|text|mark)|minifix|hinge|screw|side[\s_-]*drill|drilling|dowel|confirmat|cam[\s_-]*(?:lock|bolt)|bolt|washer|fastener|hardware|mounting[\s_-]*plate|plastic[\s_-]*base|фурнітур|фурнитур|кріплен|крепеж|петл|шуруп|конфірмат|конфирмат|отвір|отвор|отверст|свердл|сверлен|шкант|напрямн|направляющ|runner|drawer[\s_-]*slide)/i;
@@ -979,7 +979,7 @@ async function prepare(model,names){model.userData.moduleLookupRoot=true;model.u
  }
  batchLines(model,lines,ownerMap);model.userData.sourceResources=[...oldMats];result.sort((a,b)=>a.name.localeCompare(b.name,'uk',{numeric:true}));result.forEach((p,i)=>p.id=i);return result;}
 async function install(model,name,names){let next;try{next=await prepare(model,names);}catch(e){disposeTree(model);throw e;}if(!counts.mesh){disposeTree(model);throw Error('DAE не містить поверхонь для відображення.');}
- if(root){scene.remove(root);disposeTree(root);}isolatedExtras.clear();hiddenByFacadeToggle.clear();resetDrawerMask(false);drawerPlanCache=null;isolated=false;activeRemote=null;activeShare=null;if(location.protocol!=='file:'){const cleanUrl=new URL(location.href);cleanUrl.search='';cleanUrl.hash='';history.replaceState(null,'',cleanUrl);}clearAllMeasurements();resetModuleState();panelSearch.value='';root=model;parts=next;selected=null;selection.clear();fileName=name;others=[];viewDirection.set(1,.7,1.35).normalize();let savedCamera=null;root.traverse(o=>{if(o.isCamera)savedCamera=o;if(o.userData.otherLine){others.push(o);o.visible=$('extra-lines').checked;}});if(savedCamera){savedCamera.getWorldDirection(viewDirection).negate().normalize();}scene.add(root);
+ if(root){scene.remove(root);disposeTree(root);}isolatedExtras.clear();hiddenByFacadeToggle.clear();resetDrawerMask(false);drawerPlanCache=null;isolated=false;activeRemote=null;activeShare=null;shareFilesChanged=false;if(location.protocol!=='file:'){const cleanUrl=new URL(location.href);cleanUrl.search='';cleanUrl.hash='';history.replaceState(null,'',cleanUrl);}clearAllMeasurements();resetModuleState();panelSearch.value='';root=model;parts=next;selected=null;selection.clear();fileName=name;others=[];viewDirection.set(1,.7,1.35).normalize();let savedCamera=null;root.traverse(o=>{if(o.isCamera)savedCamera=o;if(o.userData.otherLine){others.push(o);o.visible=$('extra-lines').checked;}});if(savedCamera){savedCamera.getWorldDirection(viewDirection).negate().normalize();}scene.add(root);
  // Center only the top-level scene; per-part transforms and dimensions remain intact.
  const center=new THREE.Box3().setFromObject(root).getCenter(new THREE.Vector3());root.position.sub(center);root.updateMatrixWorld(true);
  fitModelGround(root);
@@ -992,7 +992,7 @@ async function projectEntries(files){const entries=[...files].map(file=>({path:f
  if(tooLarge)throw Error('Перевищено ліміт ZIP: DAE — 256 МБ, інший файл — 128 МБ, загалом — 512 МБ або 3000 файлів.');return Object.entries(archive).map(([path,data])=>({path,file:new File([data],path.split('/').pop(),{type:/\.png$/i.test(path)?'image/png':/\.webp$/i.test(path)?'image/webp':/\.jpe?g$/i.test(path)?'image/jpeg':'application/xml'})}));
  }return entries;}
 async function loadEntries(entries,preserve=false){if(loading||!entries.length)return;loading=true;for(const b of [$('open'),folderButton,texturesButton])b.disabled=true;$('busy').hidden=false;$('busy').textContent='Читання проєкту…';$('error').hidden=true;let clean,parsed;const oldCounts=counts;
- const saved=preserve?{camera:camera.position.clone(),target:controls.target.clone(),near:camera.near,far:camera.far,hidden:parts.filter(p=>p.hidden).map(p=>p.name),selected:[...selection].map(p=>p.id),isolated,remote:activeRemote,share:activeShare}:null;
+ const saved=preserve?{camera:camera.position.clone(),target:controls.target.clone(),near:camera.near,far:camera.far,hidden:parts.filter(p=>p.hidden).map(p=>p.name),selected:[...selection].map(p=>p.id),isolated,remote:activeRemote,share:activeShare,shareFilesChanged}:null;
  const projectName=preserve?fileName:(entries.length===1&&/\.zip$/i.test(entries[0]?.name||entries[0]?.path||'')?(entries[0].name||entries[0].path):null);await tick();try{if(!entries[0]?.file)entries=await projectEntries(entries);
  const daes=entries.filter(e=>/\.dae$/i.test(e.path));if(daes.length!==1)throw Error(daes.length?'У проєкті кілька DAE. Виберіть одну модель та її текстури.':'Виберіть DAE, ZIP або папку з одним DAE.');const dae=daes[0];
  clean=sanitize(await dae.file.text(),entries,dae.path);await tick();const manager=new THREE.LoadingManager(),allowed=new Set(clean.urls),failed=[];let finish;
@@ -1004,7 +1004,7 @@ async function loadEntries(entries,preserve=false){if(loading||!entries.length)r
  if (!preserve && xrayMode.checked) resetXrayOpacity();
  applyMode();showMaterials();
  textureReport.textContent=`Текстури: ${clean.textureCount-failed.length} / ${clean.textureCount+clean.missing.length}`+(clean.missing.length?' · Відсутні: '+clean.missing.map(p=>virtualPath(p).split('/').pop()).join(', '):' · Усі зображення знайдено')+(failed.length?' · Не вдалося прочитати зображення: '+failed.length:'');
- if(saved){for(const p of parts)if(saved.hidden.includes(p.name))setHidden(p,true);choose(null);for(const id of saved.selected){const p=parts[id];if(p&&!p.hidden)choose(p,true);}activeRemote=saved.remote;activeShare=saved.share;if(saved.isolated)isolateSelected();camera.position.copy(saved.camera);camera.near=saved.near;camera.far=saved.far;controls.target.copy(saved.target);camera.updateProjectionMatrix();controls.update();refresh();invalidate();}
+ if(saved){for(const p of parts)if(saved.hidden.includes(p.name))setHidden(p,true);choose(null);for(const id of saved.selected){const p=parts[id];if(p&&!p.hidden)choose(p,true);}activeRemote=saved.remote;activeShare=saved.share;shareFilesChanged=saved.shareFilesChanged;if(saved.isolated)isolateSelected();camera.position.copy(saved.camera);camera.near=saved.near;camera.far=saved.far;controls.target.copy(saved.target);camera.updateProjectionMatrix();controls.update();refresh();invalidate();}
  if(clean.unitMissing)error('У DAE немає одиниць. За стандартом прийнято метри; перевірте розміри.');return true;
  }catch(e){if(parsed?.scene&&parsed.scene!==root)disposeTree(parsed.scene);counts=oldCounts;console.error(e);error('Не вдалося відкрити модель: '+e.message);}finally{clean?.urls.forEach(url=>URL.revokeObjectURL(url));loading=false;$('busy').hidden=true;$('open').disabled=false;folderButton.disabled=false;texturesButton.disabled=!currentProject.length;$('file').value='';folderInput.value='';imagesInput.value='';}}
 $('open').onclick=()=>$('file').click();$('file').onchange=e=>loadEntries([...e.target.files]);folderButton.onclick=()=>folderInput.click();folderInput.onchange=e=>loadEntries([...e.target.files]);texturesButton.onclick=()=>imagesInput.click();imagesInput.onchange=e=>{const added=[...e.target.files].map(file=>({path:file.name,file}));const names=new Set(added.map(e=>e.path));loadEntries([...currentProject.filter(e=>!names.has(e.path)),...added],true);};
@@ -1209,7 +1209,18 @@ async function displayShare(url){
 }
 const shareButton=viewAction('Поділитися / QR',async()=>{
  if(!shareDialog.open)shareDialog.showModal();$('share-qr').replaceChildren();$('share-copy').disabled=$('share-native').disabled=$('share-download').disabled=true;$('share-message').textContent='Підготовка посилання…';
- try{if(activeShare){await displayShare(projectShareUrl(activeShare));return;}if(!activeRemote){await displayShare('');return;}const data=await accessProject('create-share',{path:activeRemote});activeShare=data.token;await displayShare(projectShareUrl(activeShare));}catch(e){$('share-message').textContent=e.message;}
+ shareButton.disabled=true;
+ try{
+  if(shareFilesChanged)await saveShareSnapshot();
+  if(activeShare){await displayShare(projectShareUrl(activeShare));return;}
+  if(!activeRemote){await displayShare('');return;}
+  const path=activeRemote;
+  const data=await accessProject('create-share',{path});
+  if(path!==activeRemote||shareFilesChanged)throw Error('Проєкт змінився. Створіть посилання повторно.');
+  activeShare=data.token;
+  await displayShare(projectShareUrl(activeShare));
+ }catch(e){$('share-message').textContent=e.message;}
+ finally{shareButton.disabled=false;}
 });
 shareButton.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="m9 10 6-4M9 14l6 4"/></svg>';
 $('share-close').onclick=()=>shareDialog.close();
@@ -1560,12 +1571,38 @@ $('owner-login').onsubmit=async e=>{e.preventDefault();$('owner-submit').disable
  const r=await fetch(SB_URL+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify({email:$('owner-email').value.trim(),password:$('owner-password').value})});const data=await r.json();if(!r.ok)throw Error('Не вдалося увійти. Перевірте пошту та пароль.');if(data.user?.id!==OWNER_ID){await fetch(SB_URL+'/auth/v1/logout',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+data.access_token}});throw Error('Цей обліковий запис не є власником.');}saveSession(data);$('owner-password').value='';ownerUI();await fetchProjectList();
  }catch(e){$('project-status').textContent=e.message;}finally{$('owner-submit').disabled=false;}};
 $('owner-logout').onclick=async()=>{const token=ownerSession?.access_token;saveSession(null);ownerUI();$('project-status').textContent='Ви вийшли.';if(token)await fetch(SB_URL+'/auth/v1/logout',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token}}).catch(()=>{});};
+async function uploadPrivateZip(file){
+ if(!/\.zip$/i.test(file.name))throw Error('Виберіть ZIP.');if(file.size>50*1024*1024)throw Error('Для цього завантаження ліміт 50 МБ. Більші файли потребують окремого налаштування сховища.');
+ const path=projectStorageName(file.name,crypto.randomUUID().slice(0,8));const token=await ownerToken();
+ const r=await fetch(SB_URL+'/storage/v1/object/projects/'+path,{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/zip','x-upsert':'false'},body:file});
+ if(!r.ok)throw Error('ZIP не завантажено. Перевірте правила доступу та ліміт сховища.');
+ return path;
+}
+async function saveShareSnapshot(){
+ if(!root)throw Error('Спочатку відкрийте проєкт із 3D-моделлю.');
+ if(!ownerSession)throw Error('Щоб поширити додані файли, увійдіть у Кабінет власника.');
+ const entries=currentProject;
+ const name=(fileName||'Проєкт').replace(/\.(zip|dae)$/i,'')+' - з матеріалами.zip';
+ $('share-message').textContent='Пакування проєкту з матеріалами та фурнітурою…';
+ const {zip}=await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
+ const files=Object.create(null);
+ for(const entry of entries){
+  if(/\.(?:dae|csv|png|jpe?g|webp)$/i.test(entry.path)||/(^|[\\/])viyar-order\.json$/i.test(entry.path)){
+   files[entry.path]=new Uint8Array(await entry.file.arrayBuffer());
+  }
+ }
+ const archive=await new Promise((resolve,reject)=>zip(files,(error,bytes)=>error?reject(error):resolve(bytes)));
+ if(entries!==currentProject)throw Error('Проєкт змінився. Створіть посилання повторно.');
+ $('share-message').textContent='Завантаження ZIP із доданими файлами…';
+ const path=await uploadPrivateZip(new File([archive],name,{type:'application/zip'}));
+ if(entries!==currentProject)throw Error('Проєкт змінився. Створіть посилання повторно.');
+ activeRemote=path;
+ activeShare=null;
+ shareFilesChanged=false;
+}
 const uploadInput=document.createElement('input');uploadInput.type='file';uploadInput.accept='.zip';uploadInput.hidden=true;document.body.append(uploadInput);
 $('project-upload').onclick=()=>uploadInput.click();uploadInput.onchange=async()=>{const file=uploadInput.files[0];if(!file)return;$('project-upload').disabled=true;try{
- if(!/\.zip$/i.test(file.name))throw Error('Виберіть ZIP.');if(file.size>50*1024*1024)throw Error('Для цього завантаження ліміт 50 МБ. Більші файли потребують окремого налаштування сховища.');
- const path=projectStorageName(file.name,crypto.randomUUID().slice(0,8));$('project-status').textContent='Завантаження ZIP…';const token=await ownerToken();
- const r=await fetch(SB_URL+'/storage/v1/object/projects/'+path,{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/zip','x-upsert':'false'},body:file});
- if(!r.ok)throw Error('ZIP не завантажено. Перевірте правила доступу та ліміт сховища.');await fetchProjectList();$('project-status').textContent='ZIP додано як '+projectDisplayName(path)+' (без перезапису інших проєктів).';
+ $('project-status').textContent='Завантаження ZIP…';const path=await uploadPrivateZip(file);await fetchProjectList();$('project-status').textContent='ZIP додано як '+projectDisplayName(path)+' (без перезапису інших проєктів).';
  }catch(e){$('project-status').textContent=e.message;}finally{uploadInput.value='';$('project-upload').disabled=false;}};
 $('project-search').oninput=renderProjectList;$('project-refresh').onclick=fetchProjectList;$('project-close').onclick=()=>projectDialog.close();
 async function downloadPrivate(data,path,token){
@@ -1906,6 +1943,7 @@ function createViyarImportButton(dialog,note,refresh,label='Додати фай�
   try{const order=await readViyarOrder(candidate);if(order.orderWarning)throw Error(order.orderWarning);await readViyarHardware(candidate);}catch(e){note.textContent=e.message;return;}
   if(root!==model||entries!==currentProject)return;
   currentProject=candidate;
+  shareFilesChanged=true;
   if(dialog.open)refresh();
  };
  return addFiles;
