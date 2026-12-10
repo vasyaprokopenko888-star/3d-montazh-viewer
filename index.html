@@ -988,7 +988,7 @@ let currentProject=[];
 async function projectEntries(files){const entries=[...files].map(file=>({path:file.webkitRelativePath||file.name,file}));if(entries.length===1&&/\.zip$/i.test(entries[0].path)){
  $('busy').textContent='Розпакування ZIP…';const {unzip}=await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');let total=0,count=0,tooLarge=false;
  if(entries[0].file.size>256*1024*1024)throw Error('ZIP завеликий. Ліміт — 256 МБ.');const bytes=new Uint8Array(await entries[0].file.arrayBuffer());
- const archive=await new Promise((resolve,reject)=>unzip(bytes,{filter:entry=>{if(!/\.(?:dae|csv|png|jpe?g|webp)$/i.test(entry.name)&&!/(^|[\\/])viyar-order\.json$/i.test(entry.name))return false;total+=entry.originalSize;count++;if(entry.originalSize>(/\.dae$/i.test(entry.name)?256:128)*1024*1024||total>512*1024*1024||count>3000){tooLarge=true;return false;}return true;}},(err,result)=>err?reject(err):resolve(result)));
+ const archive=await new Promise((resolve,reject)=>unzip(bytes,{filter:entry=>{if(!/\.(?:dae|csv|png|jpe?g|webp)$/i.test(entry.name)&&!/(^|[\\/])viyar-order(?: \(\d+\))?\.json$/i.test(entry.name))return false;total+=entry.originalSize;count++;if(entry.originalSize>(/\.dae$/i.test(entry.name)?256:128)*1024*1024||total>512*1024*1024||count>3000){tooLarge=true;return false;}return true;}},(err,result)=>err?reject(err):resolve(result)));
  if(tooLarge)throw Error('Перевищено ліміт ZIP: DAE — 256 МБ, інший файл — 128 МБ, загалом — 512 МБ або 3000 файлів.');return Object.entries(archive).map(([path,data])=>({path,file:new File([data],path.split('/').pop(),{type:/\.png$/i.test(path)?'image/png':/\.webp$/i.test(path)?'image/webp':/\.jpe?g$/i.test(path)?'image/jpeg':'application/xml'})}));
  }return entries;}
 async function loadEntries(entries,preserve=false){if(loading||!entries.length)return;loading=true;for(const b of [$('open'),folderButton,texturesButton])b.disabled=true;$('busy').hidden=false;$('busy').textContent='Читання проєкту…';$('error').hidden=true;let clean,parsed;const oldCounts=counts;
@@ -1587,7 +1587,7 @@ async function saveShareSnapshot(){
  const {zip}=await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
  const files=Object.create(null);
  for(const entry of entries){
-  if(/\.(?:dae|csv|png|jpe?g|webp)$/i.test(entry.path)||/(^|[\\/])viyar-order\.json$/i.test(entry.path)){
+  if(/\.(?:dae|csv|png|jpe?g|webp)$/i.test(entry.path)||/(^|[\\/])viyar-order(?: \(\d+\))?\.json$/i.test(entry.path)){
    files[entry.path]=new Uint8Array(await entry.file.arrayBuffer());
   }
  }
@@ -1838,8 +1838,22 @@ function parseHardwareCSV(text){
  result.push({name,count,article:cells[columns.article]?.trim()||'',supplier:cells[columns.supplier]?.trim()||''});}
  return found?result:null;
 }
+function latestViyarFiles(entries,pattern){
+ const folders=new Map();
+ for(const entry of entries){
+  const path=entry.path.replaceAll('\\','/');
+  const slash=path.lastIndexOf('/');
+  const match=pattern.exec(path.slice(slash+1));
+  if(!match)continue;
+  const folder=path.slice(0,slash+1);
+  const number=Number(match[1]||0);
+  const previous=folders.get(folder);
+  if(!previous||number>previous.number)folders.set(folder,{number,entry});
+ }
+ return [...folders.values()].map(({entry})=>entry);
+}
 async function readViyarHardware(entries){
- const files=entries.filter(entry=>/(^|[\\/])furnitureList\.csv$/i.test(entry.path));
+ const files=latestViyarFiles(entries,/^furnitureList(?: \((\d+)\))?\.csv$/i);
  if(!files.length)return null;
  if(files.length>1)throw Error('Знайдено кілька файлів furnitureList.csv.');
  const file=files[0].file;
@@ -1852,7 +1866,7 @@ async function readViyarHardware(entries){
  return {path:files[0].path,rows,source:'viyar',...await readViyarOrder(entries)};
 }
 async function readViyarOrder(entries){
- const links=entries.filter(entry=>/(^|[\\/])viyar-order\.json$/i.test(entry.path));
+ const links=latestViyarFiles(entries,/^viyar-order(?: \((\d+)\))?\.json$/i);
  let orderNumber='',orderWarning='',materials=[];
  if(links.length){
   try{
@@ -1939,7 +1953,7 @@ function createViyarImportButton(dialog,note,refresh,label='Додати фай�
   });
   if(!incoming.length){note.textContent='Виберіть furnitureList.csv або viyar-order.json.';return;}
   const names=new Set(incoming.map(entry=>entry.path.toLowerCase()));
-  const candidate=entries.filter(entry=>!names.has(entry.path.split(/[\\/]/).at(-1).toLowerCase())).concat(incoming);
+  const candidate=entries.filter(entry=>!names.has(entry.path.split(/[\\/]/).at(-1).replace(/ \(\d+\)(?=\.[^.]+$)/,'').toLowerCase())).concat(incoming);
   try{const order=await readViyarOrder(candidate);if(order.orderWarning)throw Error(order.orderWarning);await readViyarHardware(candidate);}catch(e){note.textContent=e.message;return;}
   if(root!==model||entries!==currentProject)return;
   currentProject=candidate;
