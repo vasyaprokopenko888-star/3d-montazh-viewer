@@ -1939,6 +1939,14 @@ materialsButton.onclick=async()=>{
  if(!materialsDialog.open)materialsDialog.show();
  keepMaterialsDialogOnscreen();
 };
+const viyarPolandPhotos={
+ '165668':'ph165668_Lo3Vq.jpg',
+ '165670':'ph165670_RonfS.jpg',
+ '165701':'ph165701_RSvfF.jpg',
+ '165733':'ph165733_OPlsp.jpg',
+ '165789':'ph165789_yruI3.jpg',
+ '165859':'ph165859_Ocb48.jpg'
+};
 hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}hardwareDialog.append(heading,close,note);
 if(model){
  const addFiles=createViyarImportButton(hardwareDialog,note,hardwareButton.onclick);
@@ -1952,8 +1960,15 @@ if(model){
    const image=document.createElement('img');
    image.alt=item.name;image.loading='lazy';image.referrerPolicy='no-referrer';
    image.width=48;image.height=48;image.style.objectFit='contain';
-   image.addEventListener('error',()=>{photo.textContent='—';},{once:true});
-   image.src='https://old.viyar.ua/upload/resize_cache/photos/320_320_1/ph'+item.article+'.jpg';
+   const photoPath='/upload/resize_cache/photos/320_320_1/';
+   const polandPhoto=viyarPolandPhotos[item.article];
+   let tryLegacy=Boolean(polandPhoto);
+   const legacyUrl='https://old.viyar.ua'+photoPath+'ph'+item.article+'.jpg';
+   image.addEventListener('error',()=>{
+    if(tryLegacy){tryLegacy=false;image.src=legacyUrl;return;}
+    photo.textContent='—';
+   });
+   image.src=polandPhoto?'https://viyar.pl'+photoPath+polandPhoto:legacyUrl;
    photo.replaceChildren(image);
   }
  }
