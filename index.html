@@ -1821,11 +1821,12 @@ async function readViyarOrder(entries){
   try{
    if(links.length!==1||links[0].file.size>1024*1024)throw Error();
    const data=JSON.parse(await links[0].file.text());
-   if(typeof data.orderNumber!=='string'||!/^\d{4,12}$/.test(data.orderNumber))throw Error();
+   if(typeof data.orderNumber!=='string'||(data.orderNumber!==''&&!/^\d{4,12}$/.test(data.orderNumber)))throw Error();
    if(data.materials!==undefined){
-    if(!Array.isArray(data.materials)||!data.materials.every(row=>typeof row?.name==='string'&&typeof row.number==='string'))throw Error();
+    if(!Array.isArray(data.materials)||!data.materials.every(row=>typeof row?.name==='string'&&typeof row.number==='string'&&(row.detail===undefined||typeof row.detail==='string')))throw Error();
     materials=data.materials;
    }
+   if(!data.orderNumber&&!materials.length)throw Error();
    orderNumber=data.orderNumber;
   }catch{orderWarning='Не вдалося прочитати номер із viyar-order.json.';}
  }
@@ -1859,9 +1860,13 @@ materialsButton.onclick=async()=>{
   const list=document.createElement('ul');
   for(const row of materials){
    const item=document.createElement('li');
-   const number=document.createElement('strong');
-   number.textContent=row.number;
-   item.append(row.name+' · ',number);
+   item.append(row.name);
+   if(row.detail) item.append(' · '+row.detail);
+   if(row.number){
+    const number=document.createElement('strong');
+    number.textContent=row.number;
+    item.append(' · ',number);
+   }
    list.append(item);
   }
   materialsDialog.append(list);
