@@ -1854,7 +1854,8 @@ function latestViyarFiles(entries,pattern){
 }
 async function readViyarHardware(entries){
  const files=latestViyarFiles(entries,/^furnitureList(?: \((\d+)\))?\.csv$/i);
- if(!files.length)return null;
+ const order=await readViyarOrder(entries);
+ if(!files.length)return order.hardware.length?{path:'viyar-order.json',rows:order.hardware,source:'viyar',...order}:null;
  if(files.length>1)throw Error('Знайдено кілька файлів furnitureList.csv.');
  const file=files[0].file;
  if(file.size>4*1024*1024)throw Error('CSV більший за 4 МБ');
@@ -1863,25 +1864,29 @@ async function readViyarHardware(entries){
  if(!header.test(source))throw Error('Очікувані стовпці ВіЯр: Код;Кількість;Назва.');
  const rows=parseHardwareCSV(source.replace(header,'$1Артикул$2'));
  if(!rows||rows.some(item=>!item.article))throw Error('Не вдалося прочитати артикули ВіЯр.');
- return {path:files[0].path,rows,source:'viyar',...await readViyarOrder(entries)};
+ return {path:files[0].path,rows,source:'viyar',...order};
 }
 async function readViyarOrder(entries){
  const links=latestViyarFiles(entries,/^viyar-order(?: \((\d+)\))?\.json$/i);
- let orderNumber='',orderWarning='',materials=[];
+ let orderNumber='',orderWarning='',materials=[],hardware=[];
  if(links.length){
   try{
-   if(links.length!==1||links[0].file.size>1024*1024)throw Error();
+   if(links.length!==1||links[0].file.size>4*1024*1024)throw Error();
    const data=JSON.parse(await links[0].file.text());
    if(typeof data.orderNumber!=='string'||(data.orderNumber!==''&&!/^\d{4,12}$/.test(data.orderNumber)))throw Error();
    if(data.materials!==undefined){
     if(!Array.isArray(data.materials)||!data.materials.every(row=>typeof row?.name==='string'&&typeof row.number==='string'&&(row.detail===undefined||typeof row.detail==='string')))throw Error();
     materials=data.materials;
    }
-   if(!data.orderNumber&&!materials.length)throw Error();
+   if(data.hardware!==undefined){
+    if(!Array.isArray(data.hardware)||!data.hardware.every(row=>typeof row?.name==='string'&&row.name.trim()&&typeof row.article==='string'&&row.article.trim()&&typeof row.count==='string'&&row.count.trim()&&Number.isFinite(Number(row.count.replace(',','.')))&&Number(row.count.replace(',','.'))>=0))throw Error();
+    hardware=data.hardware;
+   }
+   if(!data.orderNumber&&!materials.length&&!hardware.length)throw Error();
    orderNumber=data.orderNumber;
-  }catch{orderWarning='Не вдалося прочитати номер із viyar-order.json.';}
+  }catch{materials=[];hardware=[];orderWarning='Не вдалося прочитати viyar-order.json.';}
  }
- return {orderNumber,orderWarning,materials};
+ return {orderNumber,orderWarning,materials,hardware};
 }
 async function projectHardwareCSV(entries){const matches=[];for(const e of entries.filter(e=>/\.csv$/i.test(e.path))){if(e.file.size>4*1024*1024)throw Error('CSV більший за 4 МБ');const rows=parseHardwareCSV(await e.file.text());if(rows!==null)matches.push({path:e.path,rows});}if(matches.length>1)throw Error('У ZIP кілька специфікацій фурнітури. Залиште одну актуальну CSV.');return matches[0]||null;}
 
