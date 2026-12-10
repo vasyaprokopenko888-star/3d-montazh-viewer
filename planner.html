@@ -391,7 +391,29 @@ function viewerOrderNumbers(rows){
  const hardware=rows.filter(row=>/фурнітур/iu.test(String(row?.name??''))).flatMap(numbers);
  return [...new Set(hardware.length?hardware:rows.flatMap(numbers))];
 }
-function exportViewerOrder(rows,orderNumber=''){
+function parseHardwareCSV(text){
+ text=text.replace(/^\uFEFF/,'');const first=text.split(/\r?\n/).find(l=>/КІЛЬКІСТЬ/i.test(l))||'';const delimiter=first.includes(';')?';':',';
+ const rows=[];let row=[],field='',quoted=false;
+ for(let i=0;i<text.length;i++){const ch=text[i];if(ch==='"'){if(quoted&&text[i+1]==='"'){field+='"';i++;}else quoted=!quoted;}else if(ch===delimiter&&!quoted){row.push(field);field='';}else if((ch==='\n'||ch==='\r')&&!quoted){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';}else field+=ch;}
+ if(quoted)throw Error('Незакриті лапки у CSV');if(field||row.length){row.push(field);rows.push(row);}
+ let columns=null,found=false;const result=[];
+ for(const cells of rows){const header=cells.map(x=>x.trim().toUpperCase());if(header.includes('НАЗВА')&&header.includes('КІЛЬКІСТЬ')&&header.includes('АРТИКУЛ')){columns={name:header.indexOf('НАЗВА'),count:header.indexOf('КІЛЬКІСТЬ'),article:header.indexOf('АРТИКУЛ'),supplier:header.indexOf('ПОСТАЧАЛЬНИК')};found=true;continue;}
+ if(!columns)continue;if(cells.length<=1){if(cells[0]?.trim())columns=null;continue;}
+ const name=cells[columns.name]?.trim(),count=cells[columns.count]?.trim();if(!name)continue;if(!count||!Number.isFinite(Number(count.replace(',','.')))||Number(count.replace(',','.'))<0)throw Error('Некоректна кількість у специфікації: '+name);
+ result.push({name,count,article:cells[columns.article]?.trim()||'',supplier:cells[columns.supplier]?.trim()||''});}
+ return found?result:null;
+}
+async function importViyarHardware(file){
+ if(file.size>4*1024*1024)throw Error('CSV більший за 4 МБ.');
+ const source=(await file.text()).replace(/^\uFEFF/,'');
+ const header=/^(\s*"?)[Кк][Оо][Дд]("?\s*;\s*"?Кількість"?\s*;\s*"?Назва"?)(?=\r?\n|$)/i;
+ if(!header.test(source))throw Error('Очікувані стовпці ВіЯр: Код;Кількість;Назва.');
+ const rows=parseHardwareCSV(source.replace(header,'$1Артикул$2'));
+ if(!rows||rows.some(item=>!item.article))throw Error('Не вдалося прочитати артикули ВіЯр.');
+ if(!rows.length)throw Error('У файлі немає позицій фурнітури.');
+ return rows.map(({article,name,count})=>({article,name,count}));
+}
+function exportViewerOrder(rows,orderNumber='',hardware=[]){
  const materials=rows.flatMap(row=>{
   const name=String(row?.name??'').trim();
   const number=String(row?.number??'').trim();
@@ -409,8 +431,9 @@ function exportViewerOrder(rows,orderNumber=''){
    if(!candidates.includes(orderNumber)){toast('Виберіть номер зі списку.');return;}
   }
  }
- if(!orderNumber&&!materials.length){toast('У замовленні немає матеріалів для експорту.');return;}
- const file=new Blob([JSON.stringify({orderNumber,materials})],{type:'application/json'});
+ if(!orderNumber&&!materials.length&&!hardware.length){toast('У замовленні немає матеріалів або фурнітури для експорту.');return;}
+ const file=new Blob([JSON.stringify({orderNumber,materials,...(hardware.length?{hardware:hardware.map(({article,name,count})=>({article,name,count}))}:{})})],{type:'application/json'});
+ if(file.size>4*1024*1024){toast('Файл для переглядача перевищує 4 МБ.');return;}
  const url=URL.createObjectURL(file),link=document.createElement('a');
  link.href=url;link.download='viyar-order.json';
  document.body.append(link);link.click();link.remove();
@@ -436,7 +459,7 @@ function renderOrderInspector(){
    const button=document.createElement('button');
    button.type='button';
    button.textContent='Експортувати матеріали й номери для переглядача';
-   button.onclick=()=>exportViewerOrder(project?.costs?.rows||[],number);
+   button.onclick=()=>exportViewerOrder(project?.costs?.rows||[],number,project?.costs?.viyarHardware);
    card.append(button);
   }
  }
@@ -819,12 +842,13 @@ function bindEdits(){
  document.querySelectorAll('[data-export-order]').forEach(button=>button.onclick=event=>{
   event.stopPropagation();
   const order=orders.find(item=>item.id===button.dataset.exportOrder);
-  if(order)exportViewerOrder(order.costs?.rows||[]);
+  if(order)exportViewerOrder(order.costs?.rows||[],'',order.costs?.viyarHardware);
  });
  document.querySelectorAll('[data-export-parent]').forEach(button=>button.onclick=event=>{
   event.stopPropagation();
   const name=button.dataset.exportParent;
-  exportViewerOrder([...(parentRecord(name)?.costs?.rows||[]),...parentMembers(name).flatMap(order=>order.costs?.rows||[])]);
+  const costs=[parentRecord(name),...parentMembers(name)].map(order=>order?.costs);
+  exportViewerOrder(costs.flatMap(cost=>cost?.rows||[]),'',costs.flatMap(cost=>cost?.viyarHardware||[]));
  });
  document.querySelectorAll('[data-archive-order]').forEach(b=>b.onclick=()=>setArchived(b.dataset.archiveOrder,true));document.querySelectorAll('[data-restore-order]').forEach(b=>b.onclick=()=>setArchived(b.dataset.restoreOrder,false));document.querySelectorAll('[data-remove-workday]').forEach(b=>b.onclick=()=>{$('#dayDialog').close();openQuick(b.dataset.removeOrder,b.dataset.removeStage,b.dataset.removeWorkday);$('#quickShortenDay').onclick()});document.querySelectorAll('[data-stage]').forEach(b=>b.onclick=e=>{e.stopPropagation();openQuick(b.dataset.order,b.dataset.stage,b.dataset.workday)});document.querySelectorAll('[data-delete-order]').forEach(b=>b.onclick=e=>{e.stopPropagation();deleteOrder(b.dataset.deleteOrder)});document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=e=>{e.stopPropagation();$('#dayDialog').close();openOrder(b.dataset.edit)})}
 let costDraft={rows:[],currency:'CZK',rates:{CZK:1,EUR:'',PLN:''}};
@@ -854,7 +878,33 @@ function prepareCostRows(){const remaining=costDraft.rows.filter(r=>r.name.trim(
 function switchCostCurrency(){const target=$('#costCurrency').value,rate=k=>k==='CZK'?1:Number(costDraft.rates[k]);const advance=costDraft.advanceAmount;if(advance!==undefined&&advance!==''&&target!==costDraft.currency&&!(rate(costDraft.currency)>0&&rate(target)>0)){$('#costCurrency').value=costDraft.currency;toast('Введи курси для перерахунку авансу.');return}const agreed=costDraft.agreedPrice;if(agreed!==undefined&&agreed!==''&&target!==costDraft.currency){if(!(rate(costDraft.currency)>0&&rate(target)>0)){$('#costCurrency').value=costDraft.currency;toast('Введи курси для перерахунку погодженої вартості.');return}}for(const r of costDraft.rows){if(r.amount!==''&&r.currency!==target&&!(rate(r.currency)>0&&rate(target)>0)){$('#costCurrency').value=costDraft.currency;toast('Введи курси валют для перерахунку збережених сум.');return}}for(const r of costDraft.rows){if(r.amount!==''&&r.currency!==target)r.amount=String(Math.round(Number(r.amount)*rate(r.currency)/rate(target)*100)/100);r.currency=target}if(agreed!==undefined&&agreed!==''&&target!==costDraft.currency)costDraft.agreedPrice=String(Math.round(Number(agreed)*rate(costDraft.currency)/rate(target)*100)/100);if(advance!==undefined&&advance!==''&&target!==costDraft.currency)costDraft.advanceAmount=String(Math.round(Number(advance)*rate(costDraft.currency)/rate(target)*100)/100);costDraft.currency=target;renderCosts()}
 function resizeCostText(){document.querySelectorAll('.cost-table textarea').forEach(el=>{el.style.height='auto';el.style.height=el.scrollHeight+'px'})}
 function showRateDate(){ $('#costRateDate').textContent=costDraft.rateDate?'Курс на '+costDraft.rateDate+' · '+(costDraft.rateSource||'Frankfurter / ЄЦБ'):''}
-function renderCosts(){MasterPlanProfit.mount();$('#advanceAmount').value=costDraft.advanceAmount??'';$('#agreedPrice').value=costDraft.agreedPrice??'';showRateDate(); $('#costCurrency').value=costDraft.currency;for(const k of ['EUR','PLN'])$('#rate'+k).value=costDraft.rates[k];$('#costRows').innerHTML=costDraft.rows.map((r,i)=>`<tr data-cost-row="${i}" ><td><textarea aria-label="Матеріал ${i+1}" data-cost-field="name" ${i<standardMaterials.length?'readonly':''} maxlength="200" rows="1" placeholder="Матеріал">${esc(r.name)}</textarea>${i<standardMaterials.length?`<textarea aria-label="Уточнення матеріалу ${esc(r.name)}" data-cost-field="detail" maxlength="300" rows="1" placeholder="Матеріал / декор" style="font-size:14px;color:#59675e">${esc(r.detail||'')}</textarea>`:''}</td><td><input aria-label="Номер замовлення ${i+1}" data-cost-field="number" maxlength="120" value="${esc(r.number)}" placeholder="№ замовлення"></td><td><div class="cost-price"><input aria-label="Вартість ${i+1}" data-cost-field="amount" type="number" min="0" step="0.01" value="${esc(r.amount)}" placeholder="0,00">${r.amount!==''&&r.currency!==costDraft.currency?`<small>${esc(r.currency)}</small>`:''}</div><button type="button" aria-label="Прибрати рядок ${i+1}" ${i<standardMaterials.length?'hidden':''} class="danger cost-remove" data-cost-delete="${i}">×</button></td></tr>`).join('');document.querySelectorAll('[data-cost-delete]').forEach(b=>b.onclick=()=>{readCosts();costDraft.rows.splice(Number(b.dataset.costDelete),1);renderCosts()});resizeCostText();showCostTotal()}
+function mountViyarHardwareControl(){
+ const index=costDraft.rows.findIndex(row=>row.name==='Фурнітура');
+ const cell=document.querySelector('[data-cost-row="'+index+'"]')?.cells[0];
+ if(!cell)return;
+ const picker=document.createElement('input');
+ picker.type='file';picker.accept='.csv';picker.hidden=true;
+ const button=document.createElement('button');
+ button.type='button';button.textContent='Імпортувати фурнітуру';
+ const status=document.createElement('div');
+ status.setAttribute('role','status');
+ const showCount=()=>status.textContent=costDraft.viyarHardware?.length?'Позицій у списку ВіЯр: '+costDraft.viyarHardware.length:'';
+ showCount();
+ button.onclick=()=>picker.click();
+ picker.onchange=async()=>{
+  const file=picker.files[0],draftAtImport=costDraft;
+  if(!file)return;
+  button.disabled=true;
+  try{
+   const rows=await importViyarHardware(file);
+   if(costDraft!==draftAtImport||!$('#costDialog').open)return;
+   readCosts();costDraft.viyarHardware=rows;saveLocalDraft();showCount();
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;picker.value='';}
+ };
+ cell.append(picker,button,status);
+}
+function renderCosts(){MasterPlanProfit.mount();$('#advanceAmount').value=costDraft.advanceAmount??'';$('#agreedPrice').value=costDraft.agreedPrice??'';showRateDate(); $('#costCurrency').value=costDraft.currency;for(const k of ['EUR','PLN'])$('#rate'+k).value=costDraft.rates[k];$('#costRows').innerHTML=costDraft.rows.map((r,i)=>`<tr data-cost-row="${i}" ><td><textarea aria-label="Матеріал ${i+1}" data-cost-field="name" ${i<standardMaterials.length?'readonly':''} maxlength="200" rows="1" placeholder="Матеріал">${esc(r.name)}</textarea>${i<standardMaterials.length?`<textarea aria-label="Уточнення матеріалу ${esc(r.name)}" data-cost-field="detail" maxlength="300" rows="1" placeholder="Матеріал / декор" style="font-size:14px;color:#59675e">${esc(r.detail||'')}</textarea>`:''}</td><td><input aria-label="Номер замовлення ${i+1}" data-cost-field="number" maxlength="120" value="${esc(r.number)}" placeholder="№ замовлення"></td><td><div class="cost-price"><input aria-label="Вартість ${i+1}" data-cost-field="amount" type="number" min="0" step="0.01" value="${esc(r.amount)}" placeholder="0,00">${r.amount!==''&&r.currency!==costDraft.currency?`<small>${esc(r.currency)}</small>`:''}</div><button type="button" aria-label="Прибрати рядок ${i+1}" ${i<standardMaterials.length?'hidden':''} class="danger cost-remove" data-cost-delete="${i}">×</button></td></tr>`).join('');document.querySelectorAll('[data-cost-delete]').forEach(b=>b.onclick=()=>{readCosts();costDraft.rows.splice(Number(b.dataset.costDelete),1);renderCosts()});mountViyarHardwareControl();resizeCostText();showCostTotal()}
 
 $('#openCosts').onclick=()=>{prepareCostRows();renderCosts();$('#costDialog').showModal();resizeCostText()};
 $('#updateCostRates').onclick=async()=>{if(costRatesLoading||orderSaving)return;readCosts();const current=costDraft,button=$('#updateCostRates');costRatesLoading=true;button.disabled=true;button.textContent='Оновлення…';$('#costRateDate').textContent='Отримання курсу…';try{const result=await fetchPlannerRates();if(costDraft!==current)return;current.rates=result.rates;current.rateDate=result.date;current.rateSource=result.source;$('#rateEUR').value=result.rates.EUR;$('#ratePLN').value=result.rates.PLN;showRateDate();showCostTotal();saveLocalDraft();toast('Курси оновлено')}catch(e){if(costDraft===current){$('#costRateDate').textContent=e.message;toast(e.message)}}finally{costRatesLoading=false;button.disabled=false;button.textContent='↻ Оновити курс'}};
@@ -1203,7 +1253,7 @@ function orderSnapshot(){return {fields:Object.fromEntries(orderFields.map(name=
 
 function stableDraft(value){if(Array.isArray(value))return value.map(stableDraft);if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,stableDraft(value[k])]));return value}
 function draftNumber(value){if(value===undefined||value===null||value==='')return '';const n=Number(value);return Number.isFinite(n)?String(n):String(value)}
-function normalizedDraftCosts(c={}){const currency=c.currency||'CZK',rows=(c.rows||[]).map(r=>({name:String(r.name||'').trim(),number:String(r.number||'').trim(),detail:String(r.detail||'').trim(),amount:draftNumber(r.amount),currency:r.currency||currency,received:r.received===true})).filter(r=>r.amount!==''||r.number||r.detail||(r.name&&!standardMaterials.includes(r.name))).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));return {profitCalculator:c.profitCalculator||null,advanceAmount:draftNumber(c.advanceAmount),currency,agreedPrice:draftNumber(c.agreedPrice),rates:{CZK:'1',EUR:draftNumber(c.rates?.EUR),PLN:draftNumber(c.rates?.PLN)},rows,rateDate:c.rateDate||'',rateSource:c.rateSource||''}}
+function normalizedDraftCosts(c={}){const currency=c.currency||'CZK',rows=(c.rows||[]).map(r=>({name:String(r.name||'').trim(),number:String(r.number||'').trim(),detail:String(r.detail||'').trim(),amount:draftNumber(r.amount),currency:r.currency||currency,received:r.received===true})).filter(r=>r.amount!==''||r.number||r.detail||(r.name&&!standardMaterials.includes(r.name))).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));return {viyarHardware:c.viyarHardware||[],profitCalculator:c.profitCalculator||null,advanceAmount:draftNumber(c.advanceAmount),currency,agreedPrice:draftNumber(c.agreedPrice),rates:{CZK:'1',EUR:draftNumber(c.rates?.EUR),PLN:draftNumber(c.rates?.PLN)},rows,rateDate:c.rateDate||'',rateSource:c.rateSource||''}}
 function orderDraftFingerprint(snapshot=orderSnapshot()){return JSON.stringify(stableDraft({...snapshot,fields:Object.fromEntries(Object.entries(snapshot.fields||{}).map(([k,v])=>[k,String(v??'').trim()])),costs:normalizedDraftCosts(snapshot.costs)}))}
 
 function orderDraftKey(){return 'meisterplan.order-draft.'+(cloudConfig?.workspace||'local')+'.'+(cloudSession?.user?.id||'user')+'.'+(editing||'new')}
