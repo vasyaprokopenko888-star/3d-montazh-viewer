@@ -2008,6 +2008,8 @@ materialsButton.onclick=async()=>{
  keepMaterialsDialogOnscreen();
 };
 const viyarPolandPhotos={
+ '165022':'ph165022_V4GFW.jpg',
+ '165107':'ph165107_pgcbt.jpg',
  '165668':'ph165668_Lo3Vq.jpg',
  '165670':'ph165670_RonfS.jpg',
  '165701':'ph165701_RSvfF.jpg',
@@ -2030,13 +2032,15 @@ if(model){
    image.width=48;image.height=48;image.style.objectFit='contain';
    const photoPath='/upload/resize_cache/photos/320_320_1/';
    const polandPhoto=viyarPolandPhotos[item.article];
-   let tryLegacy=Boolean(polandPhoto);
+   const catalogPhoto=polandPhoto?'https://viyar.pl'+photoPath+polandPhoto:
+    item.article==='219742'?"https://belladlamebli.com/5894-large_default/mocowanie-frontu-tandembox-wys-d-do-szuflady-wewnetrznej-z-pojedynczym-relingiem-lewe-prawe-do-tandembox-antaro.jpg":'';
+   let tryLegacy=Boolean(catalogPhoto);
    const legacyUrl='https://old.viyar.ua'+photoPath+'ph'+item.article+'.jpg';
    image.addEventListener('error',()=>{
     if(tryLegacy){tryLegacy=false;image.src=legacyUrl;return;}
     photo.textContent='—';
    });
-   image.src=polandPhoto?'https://viyar.pl'+photoPath+polandPhoto:legacyUrl;
+   image.src=catalogPhoto||legacyUrl;
    photo.replaceChildren(image);
   }
  }
