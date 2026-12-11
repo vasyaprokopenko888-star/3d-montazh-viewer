@@ -2103,7 +2103,7 @@ const printStyle=document.createElement('style');printStyle.textContent=`
 #print-preview .print-meta{font:12px system-ui;margin-bottom:8px}
 #print-image{display:block;width:100%;height:auto;object-fit:contain}
 @media print{
- @page{size:A4 landscape;margin:6mm}
+ @page{size:A4 portrait;margin:6mm}
  @page hardware-list{size:A4 portrait;margin:12mm}
  body:has(#hardware-dialog[open])>*:not(#hardware-dialog){display:none!important}
  #hardware-dialog[open]{page:hardware-list;position:static!important;inset:auto!important;margin:0!important;padding:0!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;border:0!important;color:black;background:white}
@@ -2113,7 +2113,7 @@ const printStyle=document.createElement('style');printStyle.textContent=`
  #hardware-dialog tr{break-inside:avoid}
  html,body{height:auto!important;overflow:visible!important;background:white!important}
  body.viewer-print-ready>*:not(#print-preview){display:none!important}
- body.viewer-print-ready #print-preview{display:block!important;position:static!important;inset:auto!important;overflow:visible!important;padding:0!important;background:white!important}
+ body.viewer-print-ready #print-preview{page:model-view;display:block!important;position:static!important;inset:auto!important;overflow:visible!important;padding:0!important;background:white!important}
  #print-preview .print-actions{display:none!important}
  #print-preview .print-page{margin:0!important;padding:0!important;max-width:none!important;break-inside:avoid}
  #print-preview h1{font-size:10pt;line-height:1.2;margin-bottom:1mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#print-preview .print-meta{font-size:8pt;line-height:1.2;margin-bottom:2mm}
@@ -2150,7 +2150,7 @@ function printCropBounds(data,width,height){
  if(right<left)return {x:0,y:0,width,height};const padding=Math.max(12,Math.round(Math.max(right-left,bottom-top)*.025));left=Math.max(0,left-padding);top=Math.max(0,top-padding);right=Math.min(width-1,right+padding);bottom=Math.min(height-1,bottom+padding);return {x:left,y:top,width:right-left+1,height:bottom-top+1};
 }
 function cropPrintCanvas(canvas){const ctx=canvas.getContext('2d'),bounds=printCropBounds(ctx.getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height);const cropped=document.createElement('canvas');cropped.width=bounds.width;cropped.height=bounds.height;cropped.getContext('2d').drawImage(canvas,bounds.x,bounds.y,bounds.width,bounds.height,0,0,bounds.width,bounds.height);return cropped;}
-function updatePrintPageLayout(image){const portrait=image.naturalHeight>image.naturalWidth;printPageLayout.textContent='@media print{@page{size:A4 '+(portrait?'portrait':'landscape')+';margin:6mm}#print-image{width:100%;height:'+(portrait?'269':'182')+'mm;max-height:none;object-fit:contain}}';}
+function updatePrintPageLayout(image){const portrait=image.naturalHeight>image.naturalWidth;printPageLayout.textContent='@media print{@page model-view{size:A4 '+(portrait?'portrait':'landscape')+';margin:6mm}#print-image{width:100%;height:'+(portrait?'269':'182')+'mm;max-height:none;object-fit:contain}}';}
 const printPageLayout=document.createElement('style');document.head.append(printPageLayout);
 
 function drawPrintDimensionLabels(ctx,w,h,labels){
