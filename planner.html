@@ -1007,7 +1007,6 @@ $('#dayPlanForm').onsubmit=async e=>{e.preventDefault();const form=e.target,next
 
 let quickOrderId=null,quickStageId=null,quickDay=null;
 function openQuick(orderId,stageId,day=null){const o=orders.find(o=>o.id===orderId);if(!o)return;const stage=stageId?o.stages.find(s=>s.id===stageId):null;if(stageId&&!stage)return;quickOrderId=orderId;quickStageId=stageId;quickDay=day;quickShiftPlan=null;quickShiftMode='stage';for(const id of ['quickFields','quickEditHint','quickEditActions','quickAddStage'])$('#'+id).hidden=false;$('#quickShiftPanel').hidden=true;$('#quickShiftOpen').hidden=!(stage&&day&&day>=stage.start&&day<=stage.end&&!stage.done&&!o.archived&&!['done','cancelled'].includes(o.status));$('#quickCompactOpen').hidden=$('#quickShiftOpen').hidden;$('#quickShortenDay').hidden=!(stage&&day&&!stage.done&&stage.person!=='wait'&&!o.archived&&!['done','cancelled'].includes(o.status));$('#quickTitle').textContent=stage?'Редагувати етап':'Погоджена дата здачі';$('#quickOrder').textContent=o.title+' · '+forecastInfo(o);$('#quickDelete').textContent=stage?'Видалити етап':'Прибрати термін здачі';$('#quickFields').innerHTML=stage?`<div class="fields"><label>Назва<input name="name" required value="${esc(stage.name)}" list="stageNames"></label><label>Відповідальний<select name="person">${Object.entries(people).map(([k,v])=>`<option value="${k}" ${stage.person===k?'selected':''}>${v}</option>`).join('')}</select></label><label>Початок<input name="start" type="date" required value="${esc(stage.start)}"></label><label>Завершення включно<input name="end" type="date" required value="${esc(stage.end)}"></label><label>З години<input name="from" type="time" value="${esc(stage.from||'')}"></label><label>До години<input name="to" type="time" value="${esc(stage.to||'')}"></label></div><label style="display:flex;margin-top:12px"><input style="width:auto" name="done" type="checkbox" ${stage.done?'checked':''}> Виконано</label>`:`<label>Дата здачі<input name="deadline" type="date" required value="${esc(o.deadline)}"></label>`;$('#quickEditor').showModal()}
-function removeStageDay(o,id,day){const index=o.stages.findIndex(s=>s.id===id);if(index<0)return false;const stage=o.stages[index];if(day<stage.start||day>stage.end)return false;const parts=[];if(stage.start<day)parts.push({...stage,end:addDays(day,-1)});if(stage.end>day)parts.push({...stage,id:parts.length?uid():stage.id,start:addDays(day,1)});o.stages.splice(index,1,...parts);return true}
 function advanceWorkDays(day,count){
   const direction=Math.sign(count),workDay=direction<0?previousWorkDay:nextWorkDay;
   for(let i=0;i<Math.abs(count);i++)day=workDay(addDays(day,direction));
@@ -1052,17 +1051,18 @@ function planShortenDay(data,orderId,stageId,day){
   if(!stage||stage.done||stage.person==='wait'||order.archived||['done','cancelled'].includes(order.status)||isDayOff(day)){
     throw Error('Обери незавершену роботу на робочий день.');
   }
-  const originals=new Map(order.stages.map(s=>[s.id,{...s}]));
-  const anchor=order.stages.filter(s=>!s.done&&s.person!=='wait').map(s=>s.start).sort()[0];
-  if(!removeStageDay(order,stageId,day,false))throw Error('Цей день уже не належить до роботи.');
-  // Split pieces created by removing a middle day retain the original task identity for validation.
-  for(const s of order.stages)if(!originals.has(s.id))originals.set(s.id,{...stage});
-  const origins=compactOrderGaps(order,anchor);
-  const completed=order.stages.filter(s=>s.done&&s.person!=='wait');
-  for(const s of order.stages.filter(s=>!s.done&&s.person!=='wait')){
-    const before=originals.get(origins.get(s.id)||s.id);
-    const blocker=completed.find(c=>c.end<before.start&&c.end>=s.start);
-    if(blocker)throw Error('Ущільнення поставить «'+s.name+'» перед виконаним етапом «'+blocker.name+'» ('+blocker.end+').');
+  if(day<stage.start||day>stage.end)throw Error('Цей день уже не належить до роботи.');
+  const blockers=order.stages.filter(s=>s.done||s.person==='wait');
+  if(workDays(stage.start,stage.end)===1){
+    order.stages=order.stages.filter(s=>s.id!==stageId);
+  }else{
+    stage.end=advanceWorkDays(stage.end,-1);
+  }
+  for(const item of order.stages){
+    if(item.id===stageId||item.done||item.person==='wait'||item.start<=day)continue;
+    const start=advanceWorkDays(item.start,-1);
+    if(blockers.some(blocker=>blocker.end<item.start&&blocker.end>=start))continue;
+    moveStage(item,start);
   }
   if(!validData([order]))throw Error('Перевір дати й години роботи.');
   return {next,order,pairs:conflicts(next).filter(pair=>pair.some(t=>t.o.id===orderId))}
@@ -1205,7 +1205,7 @@ $('#quickShortenDay').onclick=async()=>{
     const plan=planShortenDay(orders,quickOrderId,quickStageId,quickDay);
     const summary=cascadePreview(orders,plan.next);
     const warning=plan.pairs.length?'\nУвага: після ущільнення є накладки. Інші замовлення не пересуваються.':'';
-    if(!confirm('Прибрати один зайвий день роботи '+quickDay+' та підтягнути наступні роботи?\n'+summary.join('\n')+'\n'+forecastInfo(plan.order)+warning))return;
+    if(!confirm('Прибрати один зайвий день роботи '+quickDay+' та підтягнути наступні роботи на один робочий день?\n'+summary.join('\n')+'\n'+forecastInfo(plan.order)+warning))return;
     if(await persist(plan.next)){$('#quickEditor').close();render();toast('Тривалість скорочено, план ущільнено.')}
   }catch(error){toast(error.message)}
 };
