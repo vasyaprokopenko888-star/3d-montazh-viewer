@@ -1892,6 +1892,19 @@ async function projectHardwareCSV(entries){const matches=[];for(const e of entri
 
 const hardwareButton=document.createElement('button');hardwareButton.textContent='Фурнітура проєкту';hardwareButton.style.width='100%';moduleSwitch.after(hardwareButton);hardwareButton.id='hardware-button';
 const hardwareDialog=document.createElement('dialog');hardwareDialog.id='hardware-dialog';hardwareDialog.setAttribute('aria-label','Фурнітура проєкту');document.body.append(hardwareDialog);
+async function printHardwareList(button){
+ const images=[...hardwareDialog.querySelectorAll('table img')];
+ images.forEach(image=>image.loading='eager');
+ button.disabled=true;
+ try{
+  const deadline=Date.now()+8000;
+  while(hardwareDialog.open&&button.isConnected&&Date.now()<deadline&&
+        images.some(image=>image.isConnected&&(!image.complete||!image.naturalWidth))){
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  if(hardwareDialog.open&&button.isConnected)window.print();
+ }finally{button.disabled=false;}
+}
 const materialsButton=document.createElement('button');
 materialsButton.type='button';
 materialsButton.textContent='Матеріали';
@@ -2038,7 +2051,7 @@ function lookupViyarPhoto(article){
  viyarPhotoLookups.set(article,next);
  return next;
 }
-hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}hardwareDialog.append(heading,close,note);
+hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}const printButton=document.createElement('button');printButton.type='button';printButton.textContent='Друк';printButton.onclick=()=>printHardwareList(printButton);printButton.hidden=true;hardwareDialog.append(heading,close,note,printButton);
 if(model){
  const addFiles=createViyarImportButton(hardwareDialog,note,hardwareButton.onclick);
  hardwareDialog.append(addFiles);
@@ -2075,7 +2088,7 @@ if(model){
    photo.replaceChildren(image);
   }
  }
- row.insertCell().textContent=item.name;if(specification){row.insertCell().textContent=item.count;row.insertCell().textContent=item.article;if(specification.source!=='viyar')row.insertCell().textContent=item.supplier||'—';}else{row.insertCell().textContent=item.kind;row.insertCell().textContent=String(item.count);}}hardwareDialog.append(table);}hardwareDialog.showModal();};
+ row.insertCell().textContent=item.name;if(specification){row.insertCell().textContent=item.count;row.insertCell().textContent=item.article;if(specification.source!=='viyar')row.insertCell().textContent=item.supplier||'—';}else{row.insertCell().textContent=item.kind;row.insertCell().textContent=String(item.count);}}hardwareDialog.append(table);printButton.hidden=false;}if(!hardwareDialog.open)hardwareDialog.showModal();};
 
 
 
@@ -2091,6 +2104,13 @@ const printStyle=document.createElement('style');printStyle.textContent=`
 #print-image{display:block;width:100%;height:auto;object-fit:contain}
 @media print{
  @page{size:A4 landscape;margin:6mm}
+ @page hardware-list{size:A4 portrait;margin:12mm}
+ body:has(#hardware-dialog[open])>*:not(#hardware-dialog){display:none!important}
+ #hardware-dialog[open]{page:hardware-list;position:static!important;inset:auto!important;margin:0!important;padding:0!important;width:100%!important;max-width:none!important;height:auto!important;max-height:none!important;overflow:visible!important;border:0!important;color:black;background:white}
+ #hardware-dialog::backdrop{display:none!important}
+ #hardware-dialog button{display:none!important}
+ #hardware-dialog thead{display:table-header-group}
+ #hardware-dialog tr{break-inside:avoid}
  html,body{height:auto!important;overflow:visible!important;background:white!important}
  body.viewer-print-ready>*:not(#print-preview){display:none!important}
  body.viewer-print-ready #print-preview{display:block!important;position:static!important;inset:auto!important;overflow:visible!important;padding:0!important;background:white!important}
