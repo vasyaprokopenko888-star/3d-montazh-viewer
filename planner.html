@@ -888,21 +888,34 @@ function mountViyarHardwareControl(){
  button.type='button';button.textContent='Імпортувати фурнітуру';
  const status=document.createElement('div');
  status.setAttribute('role','status');
- const showCount=()=>status.textContent=costDraft.viyarHardware?.length?'Позицій у списку ВіЯр: '+costDraft.viyarHardware.length:'';
+ const remove=document.createElement('button');
+ remove.type='button';remove.textContent='Прибрати список фурнітури';
+ const showCount=()=>{
+  const count=costDraft.viyarHardware?.length||0;
+  status.textContent=count?'Позицій у списку ВіЯр: '+count:'';
+  remove.hidden=!count;
+ };
  showCount();
+ remove.onclick=()=>{
+  readCosts();
+  delete costDraft.viyarHardware;
+  saveLocalDraft();
+  showCount();
+  status.textContent='Список прибрано. Збережіть зміни.';
+ };
  button.onclick=()=>picker.click();
  picker.onchange=async()=>{
   const file=picker.files[0],draftAtImport=costDraft;
   if(!file)return;
-  button.disabled=true;
+  button.disabled=remove.disabled=true;
   try{
    const rows=await importViyarHardware(file);
    if(costDraft!==draftAtImport||!$('#costDialog').open)return;
    readCosts();costDraft.viyarHardware=rows;saveLocalDraft();showCount();
   }catch(error){status.textContent=error.message;}
-  finally{button.disabled=false;picker.value='';}
+  finally{button.disabled=remove.disabled=false;picker.value='';}
  };
- cell.append(picker,button,status);
+ cell.append(picker,button,remove,status);
 }
 function renderCosts(){MasterPlanProfit.mount();$('#advanceAmount').value=costDraft.advanceAmount??'';$('#agreedPrice').value=costDraft.agreedPrice??'';showRateDate(); $('#costCurrency').value=costDraft.currency;for(const k of ['EUR','PLN'])$('#rate'+k).value=costDraft.rates[k];$('#costRows').innerHTML=costDraft.rows.map((r,i)=>`<tr data-cost-row="${i}" ><td><textarea aria-label="Матеріал ${i+1}" data-cost-field="name" ${i<standardMaterials.length?'readonly':''} maxlength="200" rows="1" placeholder="Матеріал">${esc(r.name)}</textarea>${i<standardMaterials.length?`<textarea aria-label="Уточнення матеріалу ${esc(r.name)}" data-cost-field="detail" maxlength="300" rows="1" placeholder="Матеріал / декор" style="font-size:14px;color:#59675e">${esc(r.detail||'')}</textarea>`:''}</td><td><input aria-label="Номер замовлення ${i+1}" data-cost-field="number" maxlength="120" value="${esc(r.number)}" placeholder="№ замовлення"></td><td><div class="cost-price"><input aria-label="Вартість ${i+1}" data-cost-field="amount" type="number" min="0" step="0.01" value="${esc(r.amount)}" placeholder="0,00">${r.amount!==''&&r.currency!==costDraft.currency?`<small>${esc(r.currency)}</small>`:''}</div><button type="button" aria-label="Прибрати рядок ${i+1}" ${i<standardMaterials.length?'hidden':''} class="danger cost-remove" data-cost-delete="${i}">×</button></td></tr>`).join('');document.querySelectorAll('[data-cost-delete]').forEach(b=>b.onclick=()=>{readCosts();costDraft.rows.splice(Number(b.dataset.costDelete),1);renderCosts()});mountViyarHardwareControl();resizeCostText();showCostTotal()}
 
