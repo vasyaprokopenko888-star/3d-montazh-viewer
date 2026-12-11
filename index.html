@@ -2018,6 +2018,26 @@ const viyarPolandPhotos={
  '165789':'ph165789_yruI3.jpg',
  '165859':'ph165859_Ocb48.jpg'
 };
+const viyarPhotoLookups=new Map();
+const viyarPhotoQueues=Array.from({length:4},()=>Promise.resolve());
+let viyarPhotoQueueIndex=0;
+function lookupViyarPhoto(article){
+ if(viyarPhotoLookups.has(article))return viyarPhotoLookups.get(article);
+ const slot=viyarPhotoQueueIndex++%viyarPhotoQueues.length;
+ const next=viyarPhotoQueues[slot].then(async()=>{
+  try{
+   const url=SB_URL+'/functions/v1/viyar-photo?article='+encodeURIComponent(article);
+   const response=await fetch(url,{headers:{apikey:SB_KEY},signal:AbortSignal.timeout(9000)});
+   if(!response.ok)throw Error('Catalog unavailable');
+   const {photo}=await response.json();
+   if(typeof photo==='string'&&new RegExp('^https://viyar[.]pl/upload/resize_cache/photos/320_320_1/ph'+article+'(?:_[A-Za-z0-9]+)?[.]jpg$','i').test(photo))return photo;
+  }catch{viyarPhotoLookups.delete(article);}
+  return null;
+ });
+ viyarPhotoQueues[slot]=next;
+ viyarPhotoLookups.set(article,next);
+ return next;
+}
 hardwareButton.onclick=async()=>{const model=root,entries=currentProject;let specification=null,csvError="";try{specification=await readViyarHardware(entries)||await projectHardwareCSV(entries);}catch(e){csvError=e.message;}const orderLink=await readViyarOrder(entries);if(model!==root)return;hardwareDialog.replaceChildren();const heading=document.createElement('strong');heading.textContent='Фурнітура проєкту';const close=document.createElement('button');close.textContent='Закрити';close.style.float='right';close.onclick=()=>hardwareDialog.close();const note=document.createElement('p');note.className='muted';note.textContent='Розпізнані за назвами компоненти всього проєкту, включно з прихованими. Кількість — входження у модель. Лінійні позначення ABF показано окремим типом: це не підтверджена кількість виробів для закупівлі. screwInside не визначає тип кріплення. Складові вузла окремо не рахуються. Безіменні елементи можуть бути пропущені.';if(orderLink.orderNumber){note.style.fontSize='1rem';note.style.fontWeight='700';note.style.color='#303733';}hardwareDialog.append(heading,close,note);
 if(model){
  const addFiles=createViyarImportButton(hardwareDialog,note,hardwareButton.onclick);
@@ -2035,13 +2055,23 @@ if(model){
    const polandPhoto=viyarPolandPhotos[item.article];
    const catalogPhoto=polandPhoto?'https://viyar.pl'+photoPath+polandPhoto:
     item.article==='219742'?"https://belladlamebli.com/5894-large_default/mocowanie-frontu-tandembox-wys-d-do-szuflady-wewnetrznej-z-pojedynczym-relingiem-lewe-prawe-do-tandembox-antaro.jpg":'';
-   let tryLegacy=Boolean(catalogPhoto);
-   const legacyUrl='https://old.viyar.ua'+photoPath+'ph'+item.article+'.jpg';
-   image.addEventListener('error',()=>{
-    if(tryLegacy){tryLegacy=false;image.src=legacyUrl;return;}
+   const defaultFile='ph'+item.article+'.jpg';
+   const primary='https://viyar.pl'+photoPath+(polandPhoto||defaultFile);
+   const fallback=item.article==='219742'
+    ?'https://belladlamebli.com/5894-large_default/mocowanie-frontu-tandembox-wys-d-do-szuflady-wewnetrznej-z-pojedynczym-relingiem-lewe-prawe-do-tandembox-antaro.jpg'
+    :'https://old.viyar.ua'+photoPath+defaultFile;
+   let stage=0;
+   image.addEventListener('error',async()=>{
+    if(stage===0){
+     stage=1;
+     const found=await lookupViyarPhoto(item.article);
+     if(!image.isConnected)return;
+     if(found&&found!==primary){image.src=found;return;}
+    }
+    if(stage===1){stage=2;image.src=fallback;return;}
     photo.textContent='—';
    });
-   image.src=catalogPhoto||legacyUrl;
+   image.src=primary;
    photo.replaceChildren(image);
   }
  }
