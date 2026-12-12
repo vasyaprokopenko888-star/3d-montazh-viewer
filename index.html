@@ -1293,7 +1293,7 @@ renderer.domElement.addEventListener('pointerleave', () => {
 const measureBar=document.createElement('div');measureBar.style.cssText='position:absolute;top:150px;left:50%;transform:translateX(-50%);z-index:5;display:none;align-items:center;gap:6px;padding:5px 8px;background:#fffffff0;border:1px solid #daddd6;border-radius:9px;font-size:12px;white-space:nowrap';
 const measureText=document.createElement('span'),measureReset=document.createElement('button');measureReset.textContent='↶';measureReset.title='Скасувати точку або останній замір';measureReset.setAttribute('aria-label',measureReset.title);measureReset.style.cssText='padding:2px 8px;min-height:30px';measureBar.append(measureText,measureReset);document.body.append(measureBar);
 const measureValue=document.createElement('div');measureValue.style.cssText='position:fixed;z-index:4;pointer-events:none;background:none;color:#000;padding:0;font:600 13px system-ui;display:none';document.body.append(measureValue);
-const measureIcon=panelTool('Рулетка: дві точки','<g transform="rotate(-35 12 12)"><path d="M3 15h18M5 11v8m14-8v8"/><text x="12" y="12" fill="currentColor" stroke="none" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9" font-weight="700">5</text></g>',()=>{measuring=!measuring;resetMeasure();measureIcon.setAttribute('aria-pressed',String(measuring));});
+const measureIcon=panelTool('Розмір: ребро або дві точки','<g transform="rotate(-35 12 12)"><path d="M3 15h18M5 11v8m14-8v8"/><text x="12" y="12" fill="currentColor" stroke="none" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9" font-weight="700">5</text></g>',()=>{measuring=!measuring;resetMeasure();measureIcon.setAttribute('aria-pressed',String(measuring));});
 measureIcon.setAttribute('aria-pressed','false');measureReset.onclick=()=>{if(measurePoints.length||draftMeasurement){resetMeasure();return;}const i=measurements.findLastIndex(m=>m.scope===activeModule);if(i>=0){disposeMeasurement(measurements[i]);measurements.splice(i,1);invalidate();}};
 function moveDraftMeasurement(x,y,rect){
  const draft=draftMeasurement;
@@ -1409,39 +1409,37 @@ measureSnapDot.hidden = true;
 measureSnapDot.setAttribute('aria-hidden','true');
 measureSnapDot.style.cssText = 'position:fixed;z-index:5;width:8px;height:8px;box-sizing:border-box;border:1px solid white;border-radius:50%;background:#343b46;pointer-events:none;transform:translate(-50%,-50%)';
 document.body.append(measurePencil,measureSnapDot);
-function resetMeasure(){if(draftMeasurement){disposeMeasurement(draftMeasurement);draftMeasurement=null;}renderer.domElement.style.cursor=measuring?'none':'';measurePencil.hidden=true;measureSnapDot.hidden=true;measurePointer=null;pendingMeasureArrow.visible=false;measurePoints=[];measureOwners=[];for(const o of [...measureGroup.children]){measureGroup.remove(o);o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();}measureBar.style.display=measuring?'flex':'none';measureText.textContent='Точка 1';measureValue.style.display='none';invalidate();}
+function resetMeasure(){if(draftMeasurement){disposeMeasurement(draftMeasurement);draftMeasurement=null;}renderer.domElement.style.cursor=measuring?'none':'';measurePencil.hidden=true;measureSnapDot.hidden=true;measurePointer=null;pendingMeasureArrow.visible=false;measurePoints=[];measureOwners=[];for(const o of [...measureGroup.children]){measureGroup.remove(o);o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();}measureBar.style.display=measuring?'flex':'none';measureText.textContent='Виберіть ребро або першу точку';measureValue.style.display='none';invalidate();}
 function visibleForMeasure(o){for(let a=o;a;a=a.parent)if(!a.visible)return false;return true;}
 function snappedMeasurePoint(hit,clientX,clientY){
  const part=hit.object.userData.part, edge=part?.edge;
  const rect=renderer.domElement.getBoundingClientRect();
  const screen=p=>{const q=p.clone().project(camera);return new THREE.Vector2(rect.left+(q.x+1)*rect.width/2,rect.top+(1-q.y)*rect.height/2);};
  const click=new THREE.Vector2(clientX,clientY),limit=2*hit.point.distanceTo(camera.position)*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/rect.height*50;
- let center = null;
- if (part && hit.face) {
-  const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
-  const candidate = part.box.getCenter(new THREE.Vector3()).applyMatrix4(part.owner.matrixWorld);
-  candidate.addScaledVector(normal, -candidate.clone().sub(hit.point).dot(normal));
-  if (screen(candidate).distanceTo(click) < 34 && candidate.distanceTo(hit.point) < limit) {
-   const probe = new THREE.Raycaster(candidate.clone().addScaledVector(normal,limit), normal.clone().negate(), 0, limit*2);
-   const surface = probe.intersectObjects(part.meshes,false).find(item=>item.point.distanceTo(candidate)<1e-5);
-   if (surface) center = surface.point;
-  }
- }
- if (!edge?.isLineSegments) return {point:center||hit.point.clone(),kind:center?'центр поверхні':'поверхня'};
+ if(!edge?.isLineSegments)return {point:hit.point.clone(),kind:'поверхня'};
  edge.updateWorldMatrix(true,false);
  const pos=edge.geometry.attributes.position;
- let corner=null,cornerDistance=36,nearest=null,edgeDistance=11;
+ let corner=null,cornerDistance=9,nearest=null,edgeDistance=7,midpoint=null,midDistance=6,segment=null;
  for(let i=0;i+1<pos.count;i+=2){const a=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),b=new THREE.Vector3().fromBufferAttribute(pos,i+1).applyMatrix4(edge.matrixWorld),sa=screen(a),sb=screen(b);
  for(const [p,sp] of [[a,sa],[b,sb]]){const d=sp.distanceTo(click);if(d<cornerDistance&&p.distanceTo(hit.point)<limit){corner=p;cornerDistance=d;}}
+ const mid=a.clone().lerp(b,.5),md=screen(mid).distanceTo(click);if(md<midDistance&&mid.distanceTo(hit.point)<limit){midpoint=mid;midDistance=md;}
  const delta=sb.clone().sub(sa),t=THREE.MathUtils.clamp(click.clone().sub(sa).dot(delta)/Math.max(delta.lengthSq(),1e-12),0,1),d=sa.clone().addScaledVector(delta,t).distanceTo(click);
  const za=-a.clone().applyMatrix4(camera.matrixWorldInverse).z,zb=-b.clone().applyMatrix4(camera.matrixWorldInverse).z;if(za<=0||zb<=0)continue;
- const weight=(t/zb)/((1-t)/za+t/zb),p=a.clone().lerp(b,weight);if(d<edgeDistance&&p.distanceTo(hit.point)<limit){nearest=p;edgeDistance=d;}}
- if (center && (!corner || screen(center).distanceTo(click) < cornerDistance)) {
-  return {point:center,kind:'центр поверхні'};
- }
- return {point:corner||nearest||hit.point.clone(),kind:corner?'кут':nearest?'ребро':'поверхня'};
+ const weight=(t/zb)/((1-t)/za+t/zb),p=a.clone().lerp(b,weight);if(d<edgeDistance&&p.distanceTo(hit.point)<limit){nearest=p;edgeDistance=d;segment=[a,b];}}
+ if(corner)return {point:corner,kind:'кінець ребра'};
+ if(midpoint)return {point:midpoint,kind:'середина ребра'};
+ if(nearest)return {point:nearest,kind:'ребро',segment};
+ return {point:hit.point.clone(),kind:'поверхня'};
 }
-function addMeasurePoint(hit,x,y,pointerType){if(measurePoints.length===2)resetMeasure();const result=snappedMeasurePoint(hit,x,y);if(measurePoints.length&&measurePoints[0].distanceTo(result.point)<0.00005){measureText.textContent='Виберіть іншу точку';return;}measurePoints.push(result.point);measureOwners.push(hit.object.userData.part);
+function addMeasurePoint(hit,x,y,pointerType,inference=null){
+ if(measurePoints.length===2)resetMeasure();
+ const result=inference||snappedMeasurePoint(hit,x,y);
+ if(!measurePoints.length&&result.segment&&result.segment[0].distanceTo(result.segment[1])>=0.00005){
+  const [start,end]=result.segment;
+  addMeasurePoint(hit,x,y,pointerType,{point:start,kind:'кінець ребра'});
+  addMeasurePoint(hit,x,y,pointerType,{point:end,kind:'кінець ребра'});
+  return;
+ }if(measurePoints.length&&measurePoints[0].distanceTo(result.point)<0.00005){measureText.textContent='Виберіть іншу точку';return;}measurePoints.push(result.point);measureOwners.push(hit.object.userData.part);
  const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.beginPath();ctx.arc(16,16,6,0,Math.PI*2);ctx.fillStyle='#000';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;const dot=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,toneMapped:false}));dot.position.copy(result.point);dot.renderOrder=110;measureGroup.add(dot);
  if(measurePoints.length===2){const arrow=createMeasureArrow();measureGroup.add(arrow);measureText.textContent='Перемістіть олівець і натисніть для фіксації';measureValue.textContent=(measurePoints[0].distanceTo(measurePoints[1])*1000).toLocaleString('uk-UA',{maximumFractionDigits:1});const group=new THREE.Group();for(const child of [...measureGroup.children])group.add(child);scene.add(group);const label=measureValue.cloneNode(true);document.body.append(label);draftMeasurement={group,label,arrow,points:measurePoints.map(p=>p.clone()),owners:[...measureOwners],scope:activeModule,offset:new THREE.Vector2()};if(pointerType==='touch')autoPlaceMeasurement();else moveDraftMeasurement(x,y,renderer.domElement.getBoundingClientRect());measurePoints=[];measureOwners=[];measureValue.style.display='none';}else measureText.textContent='Точка 2 · '+result.kind;updateMeasureView();invalidate();}
 function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRect();
@@ -1491,7 +1489,7 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
   m.label.style.transform='translate(-50%,-100%) rotate('+angle+'rad)';
  }
 }
-function nearMeasureCorner(x,y){const rect=renderer.domElement.getBoundingClientRect();let best=null,distance=36,depth=Infinity;for(const p of parts){if(p.hidden||!p.meshes.some(visibleForMeasure)||!p.edge?.isLineSegments)continue;const edge=p.edge;edge.updateWorldMatrix(true,false);const pos=edge.geometry.attributes.position;for(let i=0;i<pos.count;i++){const point=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),q=point.clone().project(camera);if(Math.abs(q.z)>1)continue;const d=Math.hypot(rect.left+(q.x+1)*rect.width/2-x,rect.top+(1-q.y)*rect.height/2-y);if(d<distance-.5||(Math.abs(d-distance)<.5&&q.z<depth)){best={point,object:p.meshes.find(visibleForMeasure)};distance=d;depth=q.z;}}}return best;}
+function nearMeasureCorner(x,y){const rect=renderer.domElement.getBoundingClientRect();let best=null,distance=9,depth=Infinity;for(const p of parts){if(p.hidden||!p.meshes.some(visibleForMeasure)||!p.edge?.isLineSegments)continue;const edge=p.edge;edge.updateWorldMatrix(true,false);const pos=edge.geometry.attributes.position;for(let i=0;i<pos.count;i++){const point=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),q=point.clone().project(camera);if(Math.abs(q.z)>1)continue;const d=Math.hypot(rect.left+(q.x+1)*rect.width/2-x,rect.top+(1-q.y)*rect.height/2-y);if(d<distance-.5||(Math.abs(d-distance)<.5&&q.z<depth)){best={point,object:p.meshes.find(visibleForMeasure)};distance=d;depth=q.z;}}}return best;}
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&measuring){measuring=false;resetMeasure();measureIcon.setAttribute('aria-pressed','false');}});
 
 function syncPanelTools(){
