@@ -1451,11 +1451,24 @@ function pickMeasurement(x,y){
  return chosen;
 }
 const measureSnapRadius=14;
+const measureVisibilityRay=new THREE.Raycaster();
+function measurePointVisible(point,targets){
+ const projected=point.clone().project(camera);
+ if(Math.abs(projected.z)>1)return false;
+ measureVisibilityRay.setFromCamera(projected,camera);
+ const depth=point.clone().sub(measureVisibilityRay.ray.origin).dot(measureVisibilityRay.ray.direction);
+ if(depth<=0)return false;
+ // Stop just before the point so its own surface does not occlude it.
+ measureVisibilityRay.far=Math.max(0,depth-.0001);
+ return !measureVisibilityRay.intersectObjects(targets,false).length;
+}
 function snappedMeasurePoint(hit,clientX,clientY){
  const part=hit.object.userData.part, edge=part?.edge;
  const rect=renderer.domElement.getBoundingClientRect();
  const screen=p=>{const q=p.clone().project(camera);return new THREE.Vector2(rect.left+(q.x+1)*rect.width/2,rect.top+(1-q.y)*rect.height/2);};
  const click=new THREE.Vector2(clientX,clientY),limit=2*hit.point.distanceTo(camera.position)*Math.tan(THREE.MathUtils.degToRad(camera.fov/2))/rect.height*50;
+ const targets=parts.filter(p=>!p.hidden).flatMap(p=>p.meshes.filter(visibleForMeasure));
+ const points=[];
  let center=null;
  if(part&&hit.face){
   const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
@@ -1466,14 +1479,14 @@ function snappedMeasurePoint(hit,clientX,clientY){
    if(probe.intersectObjects(part.meshes,false).some(h=>visibleForMeasure(h.object)&&h.point.distanceTo(candidate)<.00001))center=candidate;
   }
  }
- if(!edge?.isLineSegments)return center?{point:center,kind:'центр грані'}:null;
+ if(!edge?.isLineSegments)return center&&measurePointVisible(center,targets)?{point:center,kind:'центр грані'}:null;
  const nearby=[];
  edge.updateWorldMatrix(true,false);
  const pos=edge.geometry.attributes.position;
- let corner=null,cornerDistance=measureSnapRadius,nearest=null,edgeDistance=7,midpoint=null,midDistance=measureSnapRadius,segment=null,intersection=null,intersectionDistance=measureSnapRadius;
+ let nearest=null,edgeDistance=7,segment=null;
  for(let i=0;i+1<pos.count;i+=2){const a=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),b=new THREE.Vector3().fromBufferAttribute(pos,i+1).applyMatrix4(edge.matrixWorld),sa=screen(a),sb=screen(b);
- for(const [p,sp] of [[a,sa],[b,sb]]){const d=sp.distanceTo(click);if(d<cornerDistance&&p.distanceTo(hit.point)<limit){corner=p;cornerDistance=d;}}
- const mid=a.clone().lerp(b,.5),md=screen(mid).distanceTo(click);if(md<midDistance&&mid.distanceTo(hit.point)<limit){midpoint=mid;midDistance=md;}
+ for(const [p,sp] of [[a,sa],[b,sb]]){const d=sp.distanceTo(click);if(d<=measureSnapRadius&&p.distanceTo(hit.point)<limit)points.push([p,d,'кінець ребра']);}
+ const mid=a.clone().lerp(b,.5),md=screen(mid).distanceTo(click);if(md<=measureSnapRadius&&mid.distanceTo(hit.point)<limit)points.push([mid,md,'середина ребра']);
  const delta=sb.clone().sub(sa),t=THREE.MathUtils.clamp(click.clone().sub(sa).dot(delta)/Math.max(delta.lengthSq(),1e-12),0,1),d=sa.clone().addScaledVector(delta,t).distanceTo(click);
  const za=-a.clone().applyMatrix4(camera.matrixWorldInverse).z,zb=-b.clone().applyMatrix4(camera.matrixWorldInverse).z;if(za<=0||zb<=0)continue;
  const weight=(t/zb)/((1-t)/za+t/zb),p=a.clone().lerp(b,weight);if(d<=measureSnapRadius&&p.distanceTo(hit.point)<limit){nearby.push({a,b,sa,delta,za,zb});if(d<edgeDistance){nearest=p;edgeDistance=d;segment=[a,b];}}}
@@ -1484,20 +1497,16 @@ function snappedMeasurePoint(hit,clientX,clientY){
   const diff=q.sa.clone().sub(p.sa),t=cross(diff,q.delta)/divisor,u=cross(diff,p.delta)/divisor;
   if(t<=0||t>=1||u<=0||u>=1)continue;
   const distance=p.sa.clone().addScaledVector(p.delta,t).distanceTo(click);
-  if(distance>=intersectionDistance)continue;
+  if(distance>measureSnapRadius)continue;
   const world=(line,k)=>line.a.clone().lerp(line.b,(k/line.zb)/((1-k)/line.za+k/line.zb));
   const point=world(p,t);
-  if(point.distanceTo(world(q,u))<.00002){intersection=point;intersectionDistance=distance;}
+  if(point.distanceTo(world(q,u))<.00002)points.push([point,distance,'перетин ребер']);
  }
- const points=[
-  [corner,cornerDistance,'кінець ребра'],
-  [intersection,intersectionDistance,'перетин ребер'],
-  [midpoint,midDistance,'середина ребра'],
-  [center,center?screen(center).distanceTo(click):Infinity,'центр грані']
- ];
- const closest=points.filter(([point])=>point).sort((a,b)=>a[1]-b[1])[0];
- if(closest)return {point:closest[0],kind:closest[2],hoverSegment:segment};
- if(nearest)return {point:nearest,kind:'ребро',segment};
+ if(center)points.push([center,screen(center).distanceTo(click),'центр грані']);
+ const edgeVisible=()=>segment&&measurePointVisible(nearest,targets)&&segment.every(point=>measurePointVisible(point,targets));
+ const closest=points.sort((a,b)=>a[1]-b[1]).find(([point])=>measurePointVisible(point,targets));
+ if(closest)return {point:closest[0],kind:closest[2],hoverSegment:edgeVisible()?segment:null};
+ if(nearest&&edgeVisible())return {point:nearest,kind:'ребро',segment};
  return null;
 }
 function addMeasurePoint(hit,x,y,pointerType,inference=null){
@@ -1577,7 +1586,7 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
   m.label.style.transform='translate(-50%,-100%) rotate('+angle+'rad)';
  }
 }
-function nearMeasureCorner(x,y){const rect=renderer.domElement.getBoundingClientRect();let best=null,distance=measureSnapRadius,depth=Infinity;for(const p of parts){if(p.hidden||!p.meshes.some(visibleForMeasure)||!p.edge?.isLineSegments)continue;const edge=p.edge;edge.updateWorldMatrix(true,false);const pos=edge.geometry.attributes.position;for(let i=0;i<pos.count;i++){const point=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),q=point.clone().project(camera);if(Math.abs(q.z)>1)continue;const d=Math.hypot(rect.left+(q.x+1)*rect.width/2-x,rect.top+(1-q.y)*rect.height/2-y);if(d<distance-.5||(Math.abs(d-distance)<.5&&q.z<depth)){best={point,object:p.meshes.find(visibleForMeasure)};distance=d;depth=q.z;}}}return best;}
+function nearMeasureCorner(x,y){const rect=renderer.domElement.getBoundingClientRect();const targets=parts.filter(p=>!p.hidden).flatMap(p=>p.meshes.filter(visibleForMeasure));let best=null,distance=measureSnapRadius,depth=Infinity;for(const p of parts){if(p.hidden||!p.meshes.some(visibleForMeasure)||!p.edge?.isLineSegments)continue;const edge=p.edge;edge.updateWorldMatrix(true,false);const pos=edge.geometry.attributes.position;for(let i=0;i<pos.count;i++){const point=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),q=point.clone().project(camera);if(Math.abs(q.z)>1)continue;const d=Math.hypot(rect.left+(q.x+1)*rect.width/2-x,rect.top+(1-q.y)*rect.height/2-y);if((d<distance-.5||(Math.abs(d-distance)<.5&&q.z<depth))&&measurePointVisible(point,targets)){best={point,object:p.meshes.find(visibleForMeasure)};distance=d;depth=q.z;}}}return best;}
 window.addEventListener('keydown',e=>{
  if(e.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
  if(e.key==='Delete'&&!measuring&&selectedMeasurement?.group.visible){
