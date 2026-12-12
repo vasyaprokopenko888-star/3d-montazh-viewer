@@ -1737,39 +1737,42 @@ async function openLinkedProject(){
 const moduleDimensions=new THREE.Group();moduleDimensions.name='ModuleDimensions';scene.add(moduleDimensions);
 
 function updateAutomaticDimensions(){
- if(!dirty||(!activeModule&&!moduleMode&&!wardrobeMode))return;
+ if(!dirty)return;
  camera.updateMatrixWorld();
  const rect=renderer.domElement.getBoundingClientRect();
- if(!rect.width||!rect.height)return;
+ const viewport=$('viewport').getBoundingClientRect();
  for(const group of [moduleDimensions,kitchenDimensions,wardrobeDimensions]){
-  if(!group.visible)continue;
   for(const arrow of group.children){
    const data=arrow.userData.automaticDimension;
    if(!data)continue;
+   const active=(activeModule||moduleMode||wardrobeMode)&&group.visible&&rect.width&&rect.height;
+   if(!active){data.label.style.display='none';continue;}
    updateMeasureArrow(arrow,data.start,data.end,rect,data.offset);
-   data.label.visible=arrow.visible;
+   const mid=data.start.clone().lerp(data.end,.5).add(data.offset).project(camera);
+   const x=rect.left+(mid.x+1)*rect.width/2,y=rect.top+(1-mid.y)*rect.height/2;
+   const visible=arrow.visible&&x>=viewport.left&&x<=viewport.right&&y>=viewport.top&&y<=viewport.bottom;
+   data.label.style.display=visible?'block':'none';
+   if(!visible)continue;
+   data.label.style.left=x+'px';
+   data.label.style.top=y+'px';
   }
  }
 }
-function addAutomaticDimension(group,start,end,offset,height){
+function addAutomaticDimension(group,start,end,offset){
  const length=start.distanceTo(end);
  if(length<.001)return;
- const arrow=createMeasureArrow(),a=start.clone().add(offset),b=end.clone().add(offset);
- const canvas=document.createElement('canvas');canvas.width=512;canvas.height=112;
- const ctx=canvas.getContext('2d');ctx.fillStyle='#26312d';ctx.font='600 64px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
- ctx.fillText(Math.round(length*1000)+' '+tr('мм'),256,56);
- const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
- const label=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false,depthWrite:false,toneMapped:false}));
- label.position.copy(a).lerp(b,.5);label.center.set(.5,.2);label.scale.set(height*512/112,height,1);
- label.renderOrder=112;label.userData.dimensionStart=a;label.userData.dimensionEnd=b;
+ const arrow=createMeasureArrow(),label=measureValue.cloneNode(false);
+ label.textContent=Math.round(length*1000).toLocaleString('uk-UA')+' '+tr('мм');
+ label.style.transform='translate(-50%,-100%)';
+ document.body.append(label);
  arrow.userData.automaticDimension={start,end,offset,label};
- group.add(arrow,label);
+ group.add(arrow);
 }
-function clearModuleDimensions(){for(const child of [...moduleDimensions.children]){moduleDimensions.remove(child);child.geometry?.dispose();for(const mat of [].concat(child.material||[])){mat.map?.dispose();mat.dispose();}}}
+function clearModuleDimensions(){for(const child of [...moduleDimensions.children]){child.userData.automaticDimension?.label.remove();moduleDimensions.remove(child);child.geometry?.dispose();for(const mat of [].concat(child.material||[])){mat.map?.dispose();mat.dispose();}}}
 function drawModuleDimensions(mod){
  clearModuleDimensions();const box=mod.dimensionBox,scale=mod.dimensionScale,axes=mod.dimensionAxes,frame=mod.owner.matrixWorld;
  const lo=box.min.toArray(),hi=box.max.toArray(),extent=Math.max(...mod.size)/1000;
- const offset=Math.min(.18,Math.max(extent*.08,.045)),height=Math.min(.075,Math.max(extent*.035,.024));
+ const offset=Math.min(.18,Math.max(extent*.08,.045));
  const world=point=>new THREE.Vector3(...point).applyMatrix4(frame);
  axes.forEach((axis,i)=>{
   const a=lo.slice(),b=lo.slice();b[axis]=hi[axis];
@@ -1778,7 +1781,7 @@ function drawModuleDimensions(mod){
   const shiftAxis=i===0?axes[1]:axes[0],sign=i===1?-1:1;
   const start=world(a),end=world(b),shift=a.slice();
   shift[shiftAxis]+=sign*offset/scale[shiftAxis];
-  addAutomaticDimension(moduleDimensions,start,end,world(shift).sub(start),height);
+  addAutomaticDimension(moduleDimensions,start,end,world(shift).sub(start));
  });
  // Reserve some space around the module for the dimension annotations.
  camera.position.sub(controls.target).multiplyScalar(1.2).add(controls.target);controls.update();invalidate();
@@ -1793,7 +1796,7 @@ function planKitchenRuns(entries){
  return runs;
 }
 const kitchenDimensions=new THREE.Group();kitchenDimensions.name='KitchenRunDimensions';scene.add(kitchenDimensions);
-function clearKitchenDimensions(){for(const child of [...kitchenDimensions.children]){kitchenDimensions.remove(child);child.geometry?.dispose();for(const mat of [].concat(child.material||[])){mat.map?.dispose();mat.dispose();}}}
+function clearKitchenDimensions(){for(const child of [...kitchenDimensions.children]){child.userData.automaticDimension?.label.remove();kitchenDimensions.remove(child);child.geometry?.dispose();for(const mat of [].concat(child.material||[])){mat.map?.dispose();mat.dispose();}}}
 function drawKitchenDimensions(){
  clearKitchenDimensions();if(!root||!modules.length)return;
  const entries=[];
@@ -1810,7 +1813,7 @@ function drawKitchenDimensions(){
   const top=Math.max(...run.items.map(item=>item.top));
   const point=(item,t)=>new THREE.Vector3(run.dx*t-run.dz*item.cross,item.top,run.dz*t+run.dx*item.cross);
   const first=run.items.reduce((a,b)=>a.start<=b.start?a:b),last=run.items.reduce((a,b)=>a.end>=b.end?a:b);
-  addAutomaticDimension(kitchenDimensions,point({...first,top,cross:run.cross},run.start),point({...last,top,cross:run.cross},run.end),new THREE.Vector3(0,.18,0),.065);
+  addAutomaticDimension(kitchenDimensions,point({...first,top,cross:run.cross},run.start),point({...last,top,cross:run.cross},run.end),new THREE.Vector3(0,.18,0));
  }
  kitchenDimensions.visible=moduleMode&&!activeModule;invalidate();
 }
@@ -1890,7 +1893,7 @@ const wardrobeDimensions=new THREE.Group();wardrobeDimensions.name='WardrobeDime
 const wardrobeSwitch=document.createElement('button');wardrobeSwitch.id='wardrobe-switch';wardrobeSwitch.textContent='Режим шафи';wardrobeSwitch.setAttribute('aria-pressed','false');wardrobeSwitch.style.width='100%';moduleSwitch.after(wardrobeSwitch);
 const wardrobeDetails=document.createElement('button');wardrobeDetails.type='button';wardrobeDetails.textContent='Розміри секцій';wardrobeDetails.hidden=true;wardrobeDetails.setAttribute('aria-pressed','false');wardrobeSwitch.after(wardrobeDetails);
 wardrobeDetails.onclick=()=>{wardrobeDetails.setAttribute('aria-pressed',String(wardrobeDetails.getAttribute('aria-pressed')!=='true'));drawWardrobeDimensions();};
-function clearWardrobeDimensions(){for(const child of [...wardrobeDimensions.children]){wardrobeDimensions.remove(child);child.geometry?.dispose();for(const mat of [].concat(child.material||[])){mat.map?.dispose();mat.dispose();}}}
+function clearWardrobeDimensions(){for(const child of [...wardrobeDimensions.children]){child.userData.automaticDimension?.label.remove();wardrobeDimensions.remove(child);child.geometry?.dispose();for(const mat of [].concat(child.material||[])){mat.map?.dispose();mat.dispose();}}}
 function resetWardrobe(){wardrobeMode=false;wardrobeDetails.hidden=true;wardrobeDetails.setAttribute('aria-pressed','false');wardrobeSignature='';clearWardrobeDimensions();wardrobeSwitch.setAttribute('aria-pressed','false');wardrobeSwitch.textContent='Режим шафи';}
 function updateWardrobe(){wardrobeDetails.hidden=!wardrobeMode;wardrobeSwitch.disabled=!parts.length;if(!wardrobeMode)return;const signature=parts.map(p=>p.hidden?'0':'1').join('');if(signature!==wardrobeSignature){wardrobeSignature=signature;drawWardrobeDimensions();}}
 wardrobeSwitch.onclick=()=>{if(!root)return;if(activeModule)leaveModule();moduleMode=false;updateModuleUI();wardrobeMode=!wardrobeMode;wardrobeSwitch.setAttribute('aria-pressed',String(wardrobeMode));wardrobeSwitch.textContent=wardrobeMode?'Шафа: розміри увімкнено':'Режим шафи';if(wardrobeMode){wardrobeSignature='';updateWardrobe();}else clearWardrobeDimensions();invalidate();};
@@ -1907,7 +1910,7 @@ function drawWardrobeDimensions(){
  const frontLow=face?(face.lo[2]+face.hi[2])/2<(lo[2]+hi[2])/2:camera.position.dot(depth)<(lo[2]+hi[2])/2;
  const front=frontLow?lo[2]:hi[2];
  const world=a=>width.clone().multiplyScalar(a[0]).add(new THREE.Vector3(0,a[1],0)).addScaledVector(depth,a[2]);
- const dimension=(a,b,offset,height=.05)=>addAutomaticDimension(wardrobeDimensions,world(a),world(b),offset,height);
+ const dimension=(a,b,offset)=>addAutomaticDimension(wardrobeDimensions,world(a),world(b),offset);
  dimension([lo[0],hi[1],front],[hi[0],hi[1],front],new THREE.Vector3(0,.17,0));
  dimension([lo[0],lo[1],front],[lo[0],hi[1],front],width.clone().multiplyScalar(-.12));
  dimension([hi[0],lo[1],lo[2]],[hi[0],lo[1],hi[2]],width.clone().multiplyScalar(.12));
@@ -1916,12 +1919,12 @@ function drawWardrobeDimensions(){
   for(const span of plan.topSpans){
    if(Math.abs(span.left-lo[0])<.001&&Math.abs(span.right-hi[0])<.001)continue;
    const top=span.roof.hi[1],z=frontLow?span.roof.lo[2]:span.roof.hi[2];
-   dimension([span.left,top,z],[span.right,top,z],new THREE.Vector3(0,.075,0),.037);
+   dimension([span.left,top,z],[span.right,top,z],new THREE.Vector3(0,.075,0));
   }
   for(const gap of plan.clearances){
    const x=(gap.left+gap.right)/2;
    const z=frontLow?Math.min(gap.lower.lo[2],gap.upper.lo[2]):Math.max(gap.lower.hi[2],gap.upper.hi[2]);
-   dimension([x,gap.lo,z],[x,gap.hi,z],width.clone().multiplyScalar(.025),.035);
+   dimension([x,gap.lo,z],[x,gap.hi,z],width.clone().multiplyScalar(.025));
   }
  }
  wardrobeSwitch.title='Корпусів: '+groups.length;
@@ -2276,23 +2279,32 @@ function cropPrintCanvas(canvas){const ctx=canvas.getContext('2d'),bounds=printC
 function updatePrintPageLayout(image){const portrait=image.naturalHeight>image.naturalWidth;printPageLayout.textContent='@media print{@page model-view{size:A4 '+(portrait?'portrait':'landscape')+';margin:6mm}#print-image{width:100%;height:'+(portrait?'269':'182')+'mm;max-height:none;object-fit:contain}}';}
 const printPageLayout=document.createElement('style');document.head.append(printPageLayout);
 
-function drawPrintDimensionLabels(ctx,w,h,labels){
+function drawPrintDimensionLabels(ctx,w,h,dimensions){
  const font=Math.max(24,Math.round(Math.max(w,h)/105));
- for(const sprite of labels){const start=sprite.userData.dimensionStart,end=sprite.userData.dimensionEnd;if(!start||!end)continue;const mid=start.clone().lerp(end,.5).project(camera);if(Math.abs(mid.z)>1)continue;const a=start.clone().project(camera),b=end.clone().project(camera);const angle=0;ctx.save();ctx.translate((mid.x+1)*w/2,(1-mid.y)*h/2);ctx.rotate(angle);ctx.font='700 '+font+'px system-ui';ctx.textAlign='center';ctx.textBaseline='bottom';const text=Math.round(start.distanceTo(end)*1000)+' '+tr('мм');ctx.lineWidth=5;ctx.strokeStyle='#ffffff';ctx.strokeText(text,0,-font*.3);ctx.fillStyle='#202820';ctx.fillText(text,0,-font*.3);ctx.restore();}
+ for(const {start,end,offset,label} of dimensions){
+  const mid=start.clone().lerp(end,.5).add(offset).project(camera);
+  if(Math.abs(mid.z)>1)continue;
+  ctx.save();
+  ctx.translate((mid.x+1)*w/2,(1-mid.y)*h/2);
+  ctx.font='600 '+font+'px system-ui';ctx.textAlign='center';ctx.textBaseline='bottom';
+  ctx.lineWidth=5;ctx.strokeStyle='#fff';ctx.strokeText(label.textContent,0,-font*.3);
+  ctx.fillStyle='#000';ctx.fillText(label.textContent,0,-font*.3);
+  ctx.restore();
+ }
 }
 async function capturePrintImage(){
  const background=scene.background,enabled=controls.enabled,groundVisible=modelGround.visible;controls.enabled=false;
  modelGround.visible=false;
- const labels=[],materials=[];for(const group of [moduleDimensions,kitchenDimensions,wardrobeDimensions]){if(!group.visible)continue;group.traverse(o=>{if(o.isSprite&&o.visible&&o.userData.dimensionStart){labels.push(o);o.visible=false}else if(o.isLine&&o.material?.color){materials.push([o.material,o.material.color.clone()]);o.material.color.set('#293b31')}})}
+ const labels=[],materials=[];for(const group of [moduleDimensions,kitchenDimensions,wardrobeDimensions]){if(!group.visible)continue;group.traverse(o=>{if(o.userData.automaticDimension&&o.visible)labels.push(o.userData.automaticDimension);if(o.isLine&&o.material?.color){materials.push([o.material,o.material.color.clone()]);o.material.color.set('#293b31')}})}
  try{
   scene.background=new THREE.Color('#ffffff');motionOpaque=false;syncPanelOpacity();
   const el=$('viewport'),maxSide=Math.min(3300,renderer.capabilities.maxTextureSize),ratio=Math.min(maxSide/Math.max(el.clientWidth,el.clientHeight),Math.sqrt(8500000/(el.clientWidth*el.clientHeight)));
   renderer.setPixelRatio(ratio);renderer.setSize(el.clientWidth,el.clientHeight);composer.setPixelRatio(ratio);composer.setSize(el.clientWidth,el.clientHeight);invalidate();
   const started=performance.now();while(dirty&&performance.now()-started<15000)await new Promise(resolve=>requestAnimationFrame(resolve));
-  updateDimensionLabelAngles();updateMeasureView();taa.accumulate=!xrayMode.checked&&$('smooth').checked;taa.holdUntilSamples=0;
+  updateMeasureView();taa.accumulate=!xrayMode.checked&&$('smooth').checked;taa.holdUntilSamples=0;
   if(draftMeasurement)draftMeasurement.group.visible=false;
   composer.render();const canvas=document.createElement('canvas');canvas.width=renderer.domElement.width;canvas.height=renderer.domElement.height;const ctx=canvas.getContext('2d');ctx.drawImage(renderer.domElement,0,0);drawPrintMeasurements(ctx,canvas.width,canvas.height);drawPrintDimensionLabels(ctx,canvas.width,canvas.height,labels);return cropPrintCanvas(canvas).toDataURL('image/png');
- }finally{for(const label of labels)label.visible=true;for(const [mat,color] of materials)mat.color.copy(color);scene.background=background;modelGround.visible=groundVisible;controls.enabled=enabled;resize();invalidate();}
+ }finally{for(const [mat,color] of materials)mat.color.copy(color);scene.background=background;modelGround.visible=groundVisible;controls.enabled=enabled;resize();invalidate();}
 }
 async function preparePrint(){
  if(!root||loading||printPreparing)return;printPreparing=true;updatePrintButton();const oldTitle=printButton.title;printButton.title='Підготовка друку…';
