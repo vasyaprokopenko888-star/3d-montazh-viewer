@@ -1411,17 +1411,17 @@ function clearAllMeasurements(){resetMeasure();for(const m of measurements)dispo
 
 const measureEdgeHint=document.createElement('div');
 measureEdgeHint.hidden=true;
-measureEdgeHint.style.cssText='position:fixed;z-index:6;pointer-events:none;background:#fff;color:#222;border:1px solid #ccc;border-radius:4px;padding:3px 6px;font:12px system-ui';
+measureEdgeHint.style.cssText='position:fixed;z-index:6;pointer-events:none;background:#fffbea;color:#26242a;border:1px solid #a9a49a;border-radius:3px;padding:4px 7px;font:13px system-ui;max-width:min(360px,calc(100vw - 16px));overflow-wrap:anywhere;box-shadow:0 2px 6px #0002';
 document.body.append(measureEdgeHint);
 const measurePencil = document.createElement('div');
 measurePencil.hidden = true;
 measurePencil.setAttribute('aria-hidden','true');
-measurePencil.style.cssText = 'position:fixed;z-index:4;width:20px;height:20px;pointer-events:none;transform:translate(-2px,-18px)';
-measurePencil.innerHTML = '<svg viewBox="0 0 20 20" width="20" height="20"><path d="m2 18 1.3-4.1L15.7 1.5l2.8 2.8L6.1 16.7z" fill="#62666a"/></svg>';
+measurePencil.style.cssText = 'position:fixed;z-index:4;width:33px;height:33px;pointer-events:none;transform:translate(-3px,-30px)';
+measurePencil.innerHTML = '<svg viewBox="0 0 32 32" width="33" height="33"><path d="M3 29l4-9L24 3q2-2 4 0l1 1q2 2 0 4L12 25z" fill="#d92c42" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="m3 29 4-9 5 5z" fill="#193953"/><path d="M11 20 25 6" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>';
 const measureSnapDot = document.createElement('div');
 measureSnapDot.hidden=true;measureEdgeHint.hidden=true;
 measureSnapDot.setAttribute('aria-hidden','true');
-measureSnapDot.style.cssText = 'position:fixed;z-index:5;width:8px;height:8px;box-sizing:border-box;border:1px solid white;border-radius:50%;background:#343b46;pointer-events:none;transform:translate(-50%,-50%)';
+measureSnapDot.style.cssText = 'position:fixed;z-index:5;width:13px;height:13px;box-sizing:border-box;border:2px solid white;border-radius:50%;background:#7652a6;box-shadow:0 0 0 1px #39295255;pointer-events:none;transform:translate(-50%,-50%)';
 document.body.append(measurePencil,measureSnapDot);
 function resetMeasure(){if(draftMeasurement){disposeMeasurement(draftMeasurement);draftMeasurement=null;}renderer.domElement.style.cursor=measuring?'none':'';measurePencil.hidden=true;measureSnapDot.hidden=true;measureEdgeHint.hidden=true;measurePointer=null;pendingMeasureArrow.visible=false;measurePoints=[];measureOwners=[];for(const o of [...measureGroup.children]){measureGroup.remove(o);o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();}measureValue.style.display='none';invalidate();}
 function visibleForMeasure(o){for(let a=o;a;a=a.parent)if(!a.visible)return false;return true;}
@@ -1454,8 +1454,15 @@ function addMeasurePoint(hit,x,y,pointerType,inference=null){
   addMeasurePoint(hit,x,y,pointerType,{point:end,kind:'кінець ребра'});
   return;
  }if(measurePoints.length&&measurePoints[0].distanceTo(result.point)<0.00005){return;}measurePoints.push(result.point);measureOwners.push(hit.object.userData.part);
- const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.beginPath();ctx.arc(16,16,6,0,Math.PI*2);ctx.fillStyle='#000';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;const dot=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,toneMapped:false}));dot.position.copy(result.point);dot.renderOrder=110;measureGroup.add(dot);
+ const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.beginPath();ctx.arc(16,16,8,0,Math.PI*2);ctx.fillStyle='#7652a6';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;const dot=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,toneMapped:false}));dot.position.copy(result.point);dot.renderOrder=110;measureGroup.add(dot);
  if(measurePoints.length===2){const arrow=createMeasureArrow();measureGroup.add(arrow);measureValue.textContent=(measurePoints[0].distanceTo(measurePoints[1])*1000).toLocaleString('uk-UA',{maximumFractionDigits:1});const group=new THREE.Group();for(const child of [...measureGroup.children])group.add(child);scene.add(group);const label=measureValue.cloneNode(true);document.body.append(label);draftMeasurement={group,label,arrow,points:measurePoints.map(p=>p.clone()),owners:[...measureOwners],scope:activeModule,offset:new THREE.Vector3()};if(pointerType==='touch')autoPlaceMeasurement();else moveDraftMeasurement(x,y,renderer.domElement.getBoundingClientRect());measurePoints=[];measureOwners=[];measureValue.style.display='none';}updateMeasureView();invalidate();}
+function showMeasureHint(x,y,label){
+ measureEdgeHint.textContent=label;
+ measureEdgeHint.hidden=false;
+ const {offsetWidth:w,offsetHeight:h}=measureEdgeHint;
+ measureEdgeHint.style.left=Math.max(8,Math.min(x+15,innerWidth-w-8))+'px';
+ measureEdgeHint.style.top=Math.max(8,y+16+h>innerHeight-8?y-h-12:y+16)+'px';
+}
 function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRect();
  if (dirty) {
   pendingMeasureArrow.visible = false;
@@ -1466,6 +1473,7 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
    measurePencil.style.left = x+'px';
    measurePencil.style.top = y+'px';
    measurePencil.hidden = false;
+   if(draftMeasurement)showMeasureHint(x,y,'Клацніть, щоб зафіксувати · Пробіл — скасувати');
    if (!draftMeasurement) {
     pointer.set((x-rect.left)*2/rect.width-1,1-(y-rect.top)*2/rect.height);
     ray.setFromCamera(pointer,camera);
@@ -1473,12 +1481,12 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
     const hit = ray.intersectObjects(targets,false).find(item=>visibleForMeasure(item.object)) || nearMeasureCorner(x,y);
     const snap = hit ? snappedMeasurePoint(hit,x,y) : null;
     const hovered=snap?.segment||snap?.hoverSegment;
-    if(hovered){
-     measureEdgeHint.textContent=(hovered[0].distanceTo(hovered[1])*1000).toLocaleString('uk-UA',{minimumFractionDigits:1,maximumFractionDigits:1})+' мм';
-     measureEdgeHint.style.left=(x+14)+'px';
-     measureEdgeHint.style.top=(y+14)+'px';
-     measureEdgeHint.hidden=false;
-    }
+    const mm=length=>length.toLocaleString('uk-UA',{minimumFractionDigits:1,maximumFractionDigits:1})+' мм';
+    const name=hit?.object.userData.part?.name;
+    const type={'кінець ребра':'Кінцева точка','середина ребра':'Середина ребра','ребро':'На ребрі','поверхня':'На поверхні'}[snap?.kind];
+    const distance=measurePoints.length&&snap?mm(measurePoints[0].distanceTo(snap.point)*1000):'';
+    const length=hovered?mm(hovered[0].distanceTo(hovered[1])*1000):'';
+    if(type)showMeasureHint(x,y,[type+(name?' ('+name+')':''),distance||length].filter(Boolean).join(' · '));
     const snapped = snap?.point;
     const screen = snapped?.clone().project(camera);
     if (screen && snap.kind !== 'поверхня') {
