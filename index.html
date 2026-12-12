@@ -1250,7 +1250,9 @@ function createMeasureArrow() {
  return arrow;
 }
 function updateMeasureArrow(arrow, start, end, rect, offset) {
- const a = start.clone().project(camera), b = end.clone().project(camera);
+ const from=offset?start.clone().add(offset):start;
+ const to=offset?end.clone().add(offset):end;
+ const a=from.clone().project(camera), b=to.clone().project(camera);
  const dx = (b.x-a.x)*rect.width/2, dy = (b.y-a.y)*rect.height/2;
  const distance = Math.hypot(dx,dy);
  arrow.visible = distance > 1 && Math.abs(a.z) <= 1 && Math.abs(b.z) <= 1;
@@ -1261,15 +1263,8 @@ function updateMeasureArrow(arrow, start, end, rect, offset) {
   tip.y + (sign*uy + side*ux*.48)*head*2/rect.height,
   tip.z
  ).unproject(camera);
- const shifted=offset&&(offset.x||offset.y);
- if(shifted)for(const tip of [a,b]){
-  tip.x+=offset.x*2/rect.width;
-  tip.y-=offset.y*2/rect.height;
- }
- const from=shifted?a.clone().unproject(camera):start;
- const to=shifted?b.clone().unproject(camera):end;
  const vertices=[from,to,from,wing(a,1,1),from,wing(a,1,-1),to,wing(b,-1,1),to,wing(b,-1,-1)];
- if(shifted)vertices.push(start,from,end,to);
+ if(offset?.lengthSq())vertices.push(start,from,end,to);
  arrow.geometry.setDrawRange(0,vertices.length);
  const position = arrow.geometry.attributes.position;
  vertices.forEach((v,i)=>position.setXYZ(i,v.x,v.y,v.z));
@@ -1290,17 +1285,32 @@ renderer.domElement.addEventListener('pointerleave', () => {
  measurePointer = null;
  invalidate();
 });
-const measureBar=document.createElement('div');measureBar.style.cssText='position:absolute;top:150px;left:50%;transform:translateX(-50%);z-index:5;display:none;align-items:center;gap:6px;padding:5px 8px;background:#fffffff0;border:1px solid #daddd6;border-radius:9px;font-size:12px;white-space:nowrap';
-const measureText=document.createElement('span'),measureReset=document.createElement('button');measureReset.textContent='↶';measureReset.title='Скасувати точку або останній замір';measureReset.setAttribute('aria-label',measureReset.title);measureReset.style.cssText='padding:2px 8px;min-height:30px';measureBar.append(measureText,measureReset);document.body.append(measureBar);
 const measureValue=document.createElement('div');measureValue.style.cssText='position:fixed;z-index:4;pointer-events:none;background:none;color:#000;padding:0;font:600 13px system-ui;display:none';document.body.append(measureValue);
 const measureIcon=panelTool('Розмір: ребро або дві точки','<g transform="rotate(-35 12 12)"><path d="M3 15h18M5 11v8m14-8v8"/><text x="12" y="12" fill="currentColor" stroke="none" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9" font-weight="700">5</text></g>',()=>{measuring=!measuring;resetMeasure();measureIcon.setAttribute('aria-pressed',String(measuring));});
-measureIcon.setAttribute('aria-pressed','false');measureReset.onclick=()=>{if(measurePoints.length||draftMeasurement){resetMeasure();return;}const i=measurements.findLastIndex(m=>m.scope===activeModule);if(i>=0){disposeMeasurement(measurements[i]);measurements.splice(i,1);invalidate();}};
+measureIcon.setAttribute('aria-pressed','false');
 function moveDraftMeasurement(x,y,rect){
  const draft=draftMeasurement;
  if(!draft||!rect.width||!rect.height)return;
- const end=draft.points[1].clone().project(camera);
- draft.offset.x=x-rect.left-(1+end.x)*rect.width/2;
- draft.offset.y=y-rect.top-(1-end.y)*rect.height/2;
+ const [start,end]=draft.points;
+ const mid=start.clone().lerp(end,.5),direction=end.clone().sub(start).normalize();
+ const screen=point=>{const p=point.clone().project(camera);return new THREE.Vector2(rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2)};
+ const origin=screen(mid),cursor=new THREE.Vector2(x,y).sub(origin);
+ const step=Math.max(start.distanceTo(end)*.1,.005);
+ const candidates=[new THREE.Vector3(0,1,0),new THREE.Vector3(1,0,0),new THREE.Vector3(0,0,1)]
+  .map(axis=>axis.addScaledVector(direction,-axis.dot(direction)))
+  .filter(axis=>axis.lengthSq()>1e-6);
+ let error=Infinity;
+ for(const axis of candidates){
+  axis.normalize();
+  const projected=screen(mid.clone().addScaledVector(axis,step)).sub(origin);
+  if(projected.lengthSq()<1)continue;
+  const scale=THREE.MathUtils.clamp(cursor.dot(projected)/projected.lengthSq(),-40,40);
+  if(Math.abs(scale)<.02)continue;
+  const distance=cursor.distanceTo(projected.multiplyScalar(scale));
+  if(distance>=error)continue;
+  error=distance;
+  draft.offset.copy(axis).multiplyScalar(scale*step);
+ }
 }
 function autoMeasureOffset(a,b,width,height,outline=[]){
  const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);
@@ -1383,33 +1393,37 @@ function autoPlaceMeasurement(){
   return {x:(p.x+1)*rect.width/2,y:(1-p.y)*rect.height/2};
  });
  const offset=autoMeasureOffset(screen[0],screen[1],rect.width,rect.height,measurementScreenOutline(rect));
- draft.offset.set(offset.x,offset.y);
+ moveDraftMeasurement(rect.left+(screen[0].x+screen[1].x)/2+offset.x,rect.top+(screen[0].y+screen[1].y)/2+offset.y,rect);
  measurements.push(draft);
  draftMeasurement=null;
- measureText.textContent='Новий замір';
+ 
  invalidate();
 }
 function placeMeasurement(x,y){
  moveDraftMeasurement(x,y,renderer.domElement.getBoundingClientRect());
  measurements.push(draftMeasurement);
  draftMeasurement=null;
- measureText.textContent='Новий замір';
+ 
  invalidate();
 }
 function disposeMeasurement(m){scene.remove(m.group);m.label.remove();for(const o of m.group.children){o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();}}
 function clearAllMeasurements(){resetMeasure();for(const m of measurements)disposeMeasurement(m);measurements.length=0;}
 
+const measureEdgeHint=document.createElement('div');
+measureEdgeHint.hidden=true;
+measureEdgeHint.style.cssText='position:fixed;z-index:6;pointer-events:none;background:#fff;color:#222;border:1px solid #ccc;border-radius:4px;padding:3px 6px;font:12px system-ui';
+document.body.append(measureEdgeHint);
 const measurePencil = document.createElement('div');
 measurePencil.hidden = true;
 measurePencil.setAttribute('aria-hidden','true');
 measurePencil.style.cssText = 'position:fixed;z-index:4;width:20px;height:20px;pointer-events:none;transform:translate(-2px,-18px)';
 measurePencil.innerHTML = '<svg viewBox="0 0 20 20" width="20" height="20"><path d="m2 18 1.3-4.1L15.7 1.5l2.8 2.8L6.1 16.7z" fill="#62666a"/></svg>';
 const measureSnapDot = document.createElement('div');
-measureSnapDot.hidden = true;
+measureSnapDot.hidden=true;measureEdgeHint.hidden=true;
 measureSnapDot.setAttribute('aria-hidden','true');
 measureSnapDot.style.cssText = 'position:fixed;z-index:5;width:8px;height:8px;box-sizing:border-box;border:1px solid white;border-radius:50%;background:#343b46;pointer-events:none;transform:translate(-50%,-50%)';
 document.body.append(measurePencil,measureSnapDot);
-function resetMeasure(){if(draftMeasurement){disposeMeasurement(draftMeasurement);draftMeasurement=null;}renderer.domElement.style.cursor=measuring?'none':'';measurePencil.hidden=true;measureSnapDot.hidden=true;measurePointer=null;pendingMeasureArrow.visible=false;measurePoints=[];measureOwners=[];for(const o of [...measureGroup.children]){measureGroup.remove(o);o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();}measureBar.style.display=measuring?'flex':'none';measureText.textContent='Виберіть ребро або першу точку';measureValue.style.display='none';invalidate();}
+function resetMeasure(){if(draftMeasurement){disposeMeasurement(draftMeasurement);draftMeasurement=null;}renderer.domElement.style.cursor=measuring?'none':'';measurePencil.hidden=true;measureSnapDot.hidden=true;measureEdgeHint.hidden=true;measurePointer=null;pendingMeasureArrow.visible=false;measurePoints=[];measureOwners=[];for(const o of [...measureGroup.children]){measureGroup.remove(o);o.geometry?.dispose();o.material?.map?.dispose();o.material?.dispose();}measureValue.style.display='none';invalidate();}
 function visibleForMeasure(o){for(let a=o;a;a=a.parent)if(!a.visible)return false;return true;}
 function snappedMeasurePoint(hit,clientX,clientY){
  const part=hit.object.userData.part, edge=part?.edge;
@@ -1426,8 +1440,8 @@ function snappedMeasurePoint(hit,clientX,clientY){
  const delta=sb.clone().sub(sa),t=THREE.MathUtils.clamp(click.clone().sub(sa).dot(delta)/Math.max(delta.lengthSq(),1e-12),0,1),d=sa.clone().addScaledVector(delta,t).distanceTo(click);
  const za=-a.clone().applyMatrix4(camera.matrixWorldInverse).z,zb=-b.clone().applyMatrix4(camera.matrixWorldInverse).z;if(za<=0||zb<=0)continue;
  const weight=(t/zb)/((1-t)/za+t/zb),p=a.clone().lerp(b,weight);if(d<edgeDistance&&p.distanceTo(hit.point)<limit){nearest=p;edgeDistance=d;segment=[a,b];}}
- if(corner)return {point:corner,kind:'кінець ребра'};
- if(midpoint)return {point:midpoint,kind:'середина ребра'};
+ if(corner)return {point:corner,kind:'кінець ребра',hoverSegment:segment};
+ if(midpoint)return {point:midpoint,kind:'середина ребра',hoverSegment:segment};
  if(nearest)return {point:nearest,kind:'ребро',segment};
  return {point:hit.point.clone(),kind:'поверхня'};
 }
@@ -1439,14 +1453,14 @@ function addMeasurePoint(hit,x,y,pointerType,inference=null){
   addMeasurePoint(hit,x,y,pointerType,{point:start,kind:'кінець ребра'});
   addMeasurePoint(hit,x,y,pointerType,{point:end,kind:'кінець ребра'});
   return;
- }if(measurePoints.length&&measurePoints[0].distanceTo(result.point)<0.00005){measureText.textContent='Виберіть іншу точку';return;}measurePoints.push(result.point);measureOwners.push(hit.object.userData.part);
+ }if(measurePoints.length&&measurePoints[0].distanceTo(result.point)<0.00005){return;}measurePoints.push(result.point);measureOwners.push(hit.object.userData.part);
  const canvas=document.createElement('canvas');canvas.width=canvas.height=32;const ctx=canvas.getContext('2d');ctx.beginPath();ctx.arc(16,16,6,0,Math.PI*2);ctx.fillStyle='#000';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;const dot=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,depthWrite:false,toneMapped:false}));dot.position.copy(result.point);dot.renderOrder=110;measureGroup.add(dot);
- if(measurePoints.length===2){const arrow=createMeasureArrow();measureGroup.add(arrow);measureText.textContent='Перемістіть олівець і натисніть для фіксації';measureValue.textContent=(measurePoints[0].distanceTo(measurePoints[1])*1000).toLocaleString('uk-UA',{maximumFractionDigits:1});const group=new THREE.Group();for(const child of [...measureGroup.children])group.add(child);scene.add(group);const label=measureValue.cloneNode(true);document.body.append(label);draftMeasurement={group,label,arrow,points:measurePoints.map(p=>p.clone()),owners:[...measureOwners],scope:activeModule,offset:new THREE.Vector2()};if(pointerType==='touch')autoPlaceMeasurement();else moveDraftMeasurement(x,y,renderer.domElement.getBoundingClientRect());measurePoints=[];measureOwners=[];measureValue.style.display='none';}else measureText.textContent='Точка 2 · '+result.kind;updateMeasureView();invalidate();}
+ if(measurePoints.length===2){const arrow=createMeasureArrow();measureGroup.add(arrow);measureValue.textContent=(measurePoints[0].distanceTo(measurePoints[1])*1000).toLocaleString('uk-UA',{maximumFractionDigits:1});const group=new THREE.Group();for(const child of [...measureGroup.children])group.add(child);scene.add(group);const label=measureValue.cloneNode(true);document.body.append(label);draftMeasurement={group,label,arrow,points:measurePoints.map(p=>p.clone()),owners:[...measureOwners],scope:activeModule,offset:new THREE.Vector3()};if(pointerType==='touch')autoPlaceMeasurement();else moveDraftMeasurement(x,y,renderer.domElement.getBoundingClientRect());measurePoints=[];measureOwners=[];measureValue.style.display='none';}updateMeasureView();invalidate();}
 function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRect();
  if (dirty) {
   pendingMeasureArrow.visible = false;
   measurePencil.hidden = true;
-  measureSnapDot.hidden = true;
+  measureSnapDot.hidden=true;measureEdgeHint.hidden=true;
   if (measuring && measurePointer && rect.width && rect.height) {
    const {x,y} = measurePointer;
    measurePencil.style.left = x+'px';
@@ -1458,6 +1472,13 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
     const targets = parts.filter(part=>!part.hidden).flatMap(part=>part.meshes);
     const hit = ray.intersectObjects(targets,false).find(item=>visibleForMeasure(item.object)) || nearMeasureCorner(x,y);
     const snap = hit ? snappedMeasurePoint(hit,x,y) : null;
+    const hovered=snap?.segment||snap?.hoverSegment;
+    if(hovered){
+     measureEdgeHint.textContent=(hovered[0].distanceTo(hovered[1])*1000).toLocaleString('uk-UA',{minimumFractionDigits:1,maximumFractionDigits:1})+' мм';
+     measureEdgeHint.style.left=(x+14)+'px';
+     measureEdgeHint.style.top=(y+14)+'px';
+     measureEdgeHint.hidden=false;
+    }
     const snapped = snap?.point;
     const screen = snapped?.clone().project(camera);
     if (screen && snap.kind !== 'поверхня') {
@@ -1490,7 +1511,13 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
  }
 }
 function nearMeasureCorner(x,y){const rect=renderer.domElement.getBoundingClientRect();let best=null,distance=9,depth=Infinity;for(const p of parts){if(p.hidden||!p.meshes.some(visibleForMeasure)||!p.edge?.isLineSegments)continue;const edge=p.edge;edge.updateWorldMatrix(true,false);const pos=edge.geometry.attributes.position;for(let i=0;i<pos.count;i++){const point=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),q=point.clone().project(camera);if(Math.abs(q.z)>1)continue;const d=Math.hypot(rect.left+(q.x+1)*rect.width/2-x,rect.top+(1-q.y)*rect.height/2-y);if(d<distance-.5||(Math.abs(d-distance)<.5&&q.z<depth)){best={point,object:p.meshes.find(visibleForMeasure)};distance=d;depth=q.z;}}}return best;}
-window.addEventListener('keydown',e=>{if(e.key==='Escape'&&measuring){measuring=false;resetMeasure();measureIcon.setAttribute('aria-pressed','false');}});
+window.addEventListener('keydown',e=>{
+ if(!measuring||!(e.code==='Space'||e.key==='Escape')||e.target?.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+ e.preventDefault();
+ measuring=false;
+ resetMeasure();
+ measureIcon.setAttribute('aria-pressed','false');
+});
 
 function syncPanelTools(){
  multiIcon.setAttribute('aria-pressed',String(multiToggle.checked));hideIcon.disabled=$('hide').disabled;isolateIcon.disabled=$('isolate').disabled;restoreIcon.disabled=$('restore').disabled;clearIcon.disabled=!parts.some(viewerPanelOnly);
@@ -1814,9 +1841,8 @@ const searchPopover=document.createElement('div');searchPopover.id='panel-search
 function togglePanelSearch(force){const open=typeof force==='boolean'?force:searchPopover.hidden;searchPopover.hidden=!open;clearIcon.setAttribute('aria-expanded',String(open));clearIcon.setAttribute('aria-pressed',String(open));if(open){filterPanelOptions();panelSearch.focus();}}
 
 // A shared compact row prevents ruler hints from overlapping module navigation.
-const contextDock=document.createElement('div');contextDock.id='context-dock';document.body.append(contextDock);contextDock.append(measureBar,moduleBar);measureBar.id="measure-bar";
+const contextDock=document.createElement('div');contextDock.id='context-dock';document.body.append(contextDock);contextDock.append(moduleBar);
 const compactStyle=document.createElement('style');compactStyle.textContent=`#context-dock{position:fixed;left:50%;transform:translateX(-50%);z-index:5;display:flex;align-items:center;justify-content:flex-start;gap:3px;flex-wrap:nowrap;width:max-content;max-width:calc(100vw - 12px);pointer-events:none}#context-dock>*{pointer-events:auto}#context-dock #module-bar{position:static;transform:none;font-size:11px;padding:2px 5px;gap:4px;max-width:calc(100vw - 12px)}#context-dock #module-bar[hidden]{display:none}#context-dock #module-bar button{min-height:28px;padding:2px 5px}#context-dock #module-info{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#context-dock #measure-bar{min-width:0;max-width:52%;flex:0 1 auto;box-sizing:border-box}#context-dock #measure-bar span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#context-dock #measure-bar button{flex-shrink:0}#context-dock #module-bar{min-width:0;flex:0 1 auto;overflow:hidden}#context-dock #module-info{flex:1 1 auto;min-width:0}#context-dock #module-bar button{flex-shrink:0}#hardware-dialog{width:min(580px,calc(100vw - 24px));max-height:80dvh;box-sizing:border-box;border:1px solid #cbd0c6;border-radius:12px;padding:16px}#hardware-dialog table{width:100%;border-collapse:collapse;font-size:13px}#hardware-dialog td,#hardware-dialog th{padding:8px 4px;border-bottom:1px solid #e2e5df;text-align:left;overflow-wrap:anywhere}#hardware-dialog td:last-child{white-space:nowrap;text-align:right}#hardware-dialog .viyar-hardware-table :is(th,td):nth-child(n+3){border-inline-start:1px solid #d5dad3;padding-inline:8px;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums}`;document.head.append(compactStyle);
-Object.assign(measureBar.style,{position:'static',transform:'none',padding:'2px 5px',fontSize:'11px',gap:'3px'});measureReset.style.minHeight='28px';
 function positionContextDock(){const r=viewOptions.getBoundingClientRect(),left=Math.max(6,r.left+42),w=Math.max(1,Math.min(window.innerWidth-left-6,r.width-42));contextDock.style.top=(r.bottom+4)+'px';contextDock.style.width=w+'px';contextDock.style.left=left+'px';contextDock.style.transform='none';}
 new ResizeObserver(positionContextDock).observe(viewMenu);window.addEventListener('resize',positionContextDock);positionContextDock();
 // Count named outer hardware instances, never their meshes or drilling annotations.
@@ -2130,13 +2156,9 @@ function updatePrintButton(){if(!printButton)return;printButton.disabled=!root||
 function closePrintPreview(){document.body.classList.remove('viewer-print-ready');printPreview.hidden=true;$('print-image').removeAttribute('src');printButton.focus();}
 $('print-close').onclick=closePrintPreview;$('print-confirm').onclick=()=>window.print();
 printPreview.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closePrintPreview();}if(e.key==='Tab'){const first=$('print-confirm'),last=$('print-close');if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
-function measureLabelPlacement(m,width,height,rect){
- const [a,b]=m.points.map(p=>p.clone().project(camera));
- let angle=Math.atan2(-(b.y-a.y)*height,(b.x-a.x)*width);
- if(angle>Math.PI/2)angle-=Math.PI;
- if(angle< -Math.PI/2)angle+=Math.PI;
- return {x:(1+(a.x+b.x)/2)*width/2+m.offset.x*width/rect.width,
-  y:(1-(a.y+b.y)/2)*height/2+m.offset.y*height/rect.height,angle};
+function measureLabelPlacement(m,width,height){
+ const mid=m.points[0].clone().lerp(m.points[1],.5).add(m.offset).project(camera);
+ return {x:(mid.x+1)*width/2,y:(1-mid.y)*height/2,angle:0};
 }
 function drawPrintMeasurements(ctx,width,height){
  const rect=renderer.domElement.getBoundingClientRect();
