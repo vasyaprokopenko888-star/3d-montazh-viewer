@@ -124,15 +124,13 @@ main{padding:10px 6px}nav{gap:5px;margin-bottom:9px}nav button{font-size:12px;pa
 .inspector-batch-item h3{font-size:14px;margin-bottom:5px}
 .inspector-reconcile-list{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;list-style:none;padding:0;margin:6px 0}
 .inspector-reconcile-list>li{padding:8px;border:1px solid var(--line);border-radius:5px;overflow-wrap:anywhere}
-.inspector-reconcile-number{font:700 14px ui-monospace,monospace}
+.inspector-reconcile-number{display:block;font-size:16px;font-weight:700}
 .inspector-reconcile-card{margin-top:5px}
 .inspector-reconcile-card+.inspector-reconcile-card{border-top:1px solid var(--line);padding-top:5px}
-.inspector-material-block{margin-top:7px}
 .inspector-materials{list-style:none;padding:0;margin:4px 0}
 .inspector-materials li{padding:4px 6px;border-radius:4px}
 .inspector-materials li+li{margin-top:2px}
-.inspector-material-match{background:#edf5ee;border-left:3px solid #4e8060}
-.inspector-material-block summary{cursor:pointer}
+.inspector-reconcile-card summary{cursor:pointer}
 .inspector-batch-item p{margin:3px 0}
 .inspector-batch-item article+article{margin-top:6px;padding-top:6px}
 .inspector-view main>.notice{margin-top:10px;padding:8px;font-size:11px}
@@ -627,42 +625,40 @@ function reconcileInspectorNumbers(data,numbers){
   current
  };
 }
-function inspectorReconcileMaterials(costs,number){
- const rows=(costs?.rows||[]).filter((row,index)=>row&&costRowState(row,index).active);
- const hardware=costs?.viyarHardware||[];
- if(!rows.length&&!hardware.length)return '<p class="muted">Матеріали та витрати не заповнено</p>';
- const items=rows.map(row=>{
-  const isMatch=inspectorCostNumbers(row).includes(number);
-  const amount=String(row.amount??'').trim();
-  const fields=[
-   row.detail,
-   row.number?'№ '+row.number:'',
-   amount&&Number.isFinite(Number(amount))?money(Number(amount),row.currency||costs.currency||'CZK'):''
-  ].filter(Boolean);
-  return '<li'+(isMatch?' class="inspector-material-match"':'')+'><b>'+esc(row.name||'Матеріал')+'</b>'+
-   (isHardwareCostRow(row)?' <span class="tag">Фурнітура</span>':'')+
-   (fields.length?'<p>'+fields.map(esc).join(' · ')+'</p>':'')+'</li>';
- }).join('');
- const specification=hardware.length?'<details><summary>Фурнітура ВіЯр ('+hardware.length+')</summary><ul class="inspector-materials">'+
-  hardware.map(item=>'<li>'+esc(item.name)+
-   (item.article?' · арт. '+esc(item.article):'')+
-   (item.count!==''&&item.count!=null?' · '+esc(item.count)+' шт.':'')+'</li>').join('')+'</ul></details>':'';
- return '<div class="inspector-material-block"><b>Матеріали та витрати</b>'+
-  (items?'<ul class="inspector-materials">'+items+'</ul>':'')+specification+'</div>';
+function inspectorReconcileMaterial(row,costs){
+ const material=[row.name,row.detail].map(value=>String(value??'').trim()).filter(Boolean).join(' · ');
+ const amount=String(row.amount??'').trim();
+ const price=amount&&Number.isFinite(Number(amount))?money(Number(amount),row.currency||costs.currency||'CZK'):'Не вказана';
+ return '<p><b>Матеріал / витрата:</b> '+esc(material||'Не вказано')+
+  (isHardwareCostRow(row)&&!/^фурнітура(?: ·|$)/iu.test(material)?' <span class="tag">Фурнітура</span>':'')+
+  '</p><p><b>Сума:</b> '+esc(price)+'</p>';
 }
 function inspectorReconcileRow(number,cards){
- const heading='<strong class="inspector-reconcile-number">'+esc(number)+'</strong>';
+ const ordersForNumber=cards?[...cards.values()]:[];
+ const storedNumber=ordersForNumber.flatMap(order=>order.costs?.rows||[])
+  .find(row=>inspectorNumber(row?.number)===number)?.number;
+ const heading='<strong class="inspector-reconcile-number">'+esc(String(storedNumber??number).trim())+'</strong>';
  if(!cards)return '<li>'+heading+'<p class="muted">Картку не знайдено серед неархівних замовлень</p></li>';
- const details=[...cards.values()].map(order=>{
-  const title=order.title||order.groupName||'Замовлення';
+ const details=ordersForNumber.map(order=>{
+  const title=[order.groupName,order.title].filter((value,i,values)=>value&&values.indexOf(value)===i).join(' · ');
+  const costs=order.costs||{};
+  const rows=(costs.rows||[]).filter((row,index)=>row&&costRowState(row,index).active);
+  const matched=rows.filter(row=>inspectorCostNumbers(row).includes(number));
+  const other=rows.filter(row=>!matched.includes(row));
+  const hardware=costs.viyarHardware||[];
   const fields=[
    order.client?'Клієнт · '+order.client:'',
    statuses[order.status]||'',
    order.deadline?'Погоджено · '+order.deadline.split('-').reverse().join('.'):''
   ].filter(Boolean);
-  return '<div class="inspector-reconcile-card"><b>'+esc(title)+'</b>'+
-   (order.groupName&&order.groupName!==title?'<p>'+esc(order.groupName)+'</p>':'')+
-   (fields.length?'<p class="muted">'+fields.map(esc).join(' · ')+'</p>':'')+inspectorReconcileMaterials(order.costs,number)+'</div>';
+  return '<div class="inspector-reconcile-card"><p><b>Замовлення:</b> '+esc(title||'Не вказано')+'</p>'+
+   matched.map(row=>inspectorReconcileMaterial(row,costs)).join('')+
+   (fields.length?'<p class="muted">'+fields.map(esc).join(' · ')+'</p>':'')+
+   (other.length?'<details><summary>Інші матеріали та витрати ('+other.length+')</summary><ul class="inspector-materials">'+
+    other.map(row=>'<li>'+inspectorReconcileMaterial(row,costs)+(row.number?'<p>№ '+esc(row.number)+'</p>':'')+'</li>').join('')+'</ul></details>':'')+
+   (hardware.length?'<details><summary>Фурнітура ВіЯр ('+hardware.length+')</summary><ul class="inspector-materials">'+
+    hardware.map(item=>'<li>'+esc(item.name)+(item.article?' · арт. '+esc(item.article):'')+
+     (item.count!==''&&item.count!=null?' · '+esc(item.count)+' шт.':'')+'</li>').join('')+'</ul></details>':'')+'</div>';
  }).join('');
  return '<li>'+heading+details+'</li>';
 }
