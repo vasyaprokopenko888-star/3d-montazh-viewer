@@ -1131,7 +1131,7 @@ const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let down=null;const 
 renderer.domElement.addEventListener('pointerdown',e=>{pointers.add(e.pointerId);if(e.button===0&&pointers.size===1)down={x:e.clientX,y:e.clientY,id:e.pointerId};else down=null;});
 renderer.domElement.addEventListener('pointermove',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)down=null;});
 renderer.domElement.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);down=null;});
-renderer.domElement.addEventListener('pointerup',e=>{pointers.delete(e.pointerId);if(!down||down.id!==e.pointerId)return;down=null;if(pickMeasurement(e.clientX,e.clientY,e.pointerType))return;if(measuring&&draftMeasurement){placeMeasurement(e.clientX,e.clientY);return;}const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);ray.setFromCamera(pointer,camera);const targets=parts.filter(p=>!p.hidden).flatMap(p=>p.meshes);const hits=ray.intersectObjects(targets,false);if(measuring){const hit=hits.find(h=>visibleForMeasure(h.object))||nearMeasureCorner(e.clientX,e.clientY);if(hit)addMeasurePoint(hit,e.clientX,e.clientY,e.pointerType);else{measuring=false;resetMeasure();measureIcon.setAttribute('aria-pressed','false');}return;}const p=hits[0]?.object.userData.part;if(moduleMode&&!activeModule){if(p?.module)enterModule(p.module);return;}const additive=e.shiftKey||e.ctrlKey||e.metaKey||multiToggle.checked;if(p)choose(!additive&&selection.size===1&&selection.has(p)?null:p,additive);else if(!additive)choose(null);});
+renderer.domElement.addEventListener('pointerup',e=>{pointers.delete(e.pointerId);if(!down||down.id!==e.pointerId)return;down=null;if(pickMeasurement(e.clientX,e.clientY,e.pointerType))return;if(measuring&&draftMeasurement){placeMeasurement(e.clientX,e.clientY);return;}const rect=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);ray.setFromCamera(pointer,camera);const targets=parts.filter(p=>!p.hidden).flatMap(p=>p.meshes);const hits=ray.intersectObjects(targets,false);if(measuring){const touchSnap=e.pointerType==='touch'?nearTouchMeasureEdge(e.clientX,e.clientY):null;const hit=touchSnap?.hit||hits.find(h=>visibleForMeasure(h.object))||nearMeasureCorner(e.clientX,e.clientY);if(hit)addMeasurePoint(hit,e.clientX,e.clientY,e.pointerType,touchSnap?.snap||null);else{measuring=false;resetMeasure();measureIcon.setAttribute('aria-pressed','false');}return;}const p=hits[0]?.object.userData.part;if(moduleMode&&!activeModule){if(p?.module)enterModule(p.module);return;}const additive=e.shiftKey||e.ctrlKey||e.metaKey||multiToggle.checked;if(p)choose(!additive&&selection.size===1&&selection.has(p)?null:p,additive);else if(!additive)choose(null);});
 window.addEventListener('keydown', event => {
  if (event.key === 'Escape') choose(null);
  if (event.key !== ' ' || !selection.size || event.defaultPrevented || event.isComposing) return;
@@ -1604,6 +1604,37 @@ function updateMeasureView(){const rect=renderer.domElement.getBoundingClientRec
   m.label.style.transform='translate(-50%,-100%) rotate('+angle+'rad)';
   if(m===selectedMeasurement){const box=m.label.getBoundingClientRect();const left=box.right+52<=rect.right?box.right+8:box.left-52;measureDeleteButton.style.left=Math.max(rect.left,Math.min(left,rect.right-44))+'px';measureDeleteButton.style.top=Math.max(rect.top,Math.min((box.top+box.bottom)/2-22,rect.bottom-44))+'px';measureDeleteButton.style.display='block';}
  }
+}
+function nearTouchMeasureEdge(x,y){
+ const rect=renderer.domElement.getBoundingClientRect(),cursor=new THREE.Vector2(x,y);
+ const targets=parts.filter(p=>!p.hidden).flatMap(p=>p.meshes.filter(visibleForMeasure));
+ const screen=q=>new THREE.Vector2(rect.left+(q.x+1)*rect.width/2,rect.top+(1-q.y)*rect.height/2);
+ let bestPoint=null,bestEdge=null,pointDistance=14,edgeDistance=22;
+ for(const p of parts){
+  const object=p.meshes.find(visibleForMeasure),edge=p.edge;
+  if(p.hidden||!object||!edge?.isLineSegments)continue;
+  edge.updateWorldMatrix(true,false);
+  const pos=edge.geometry.attributes.position;
+  for(let i=0;i+1<pos.count;i+=2){
+   const a=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),b=new THREE.Vector3().fromBufferAttribute(pos,i+1).applyMatrix4(edge.matrixWorld);
+   const za=-a.clone().applyMatrix4(camera.matrixWorldInverse).z,zb=-b.clone().applyMatrix4(camera.matrixWorldInverse).z;
+   if(za<=0||zb<=0)continue;
+   const sa=screen(a.clone().project(camera)),sb=screen(b.clone().project(camera)),delta=sb.clone().sub(sa);
+   for(const [point,kind] of [[a,'кінець ребра'],[b,'кінець ребра'],[a.clone().lerp(b,.5),'середина ребра']]){
+    const d=screen(point.clone().project(camera)).distanceTo(cursor);
+    if(d<pointDistance&&measurePointVisible(point,targets)){pointDistance=d;bestPoint={hit:{object,point},snap:{point,kind}};}
+   }
+   if(measurePoints.length||delta.lengthSq()<1)continue;
+   const t=THREE.MathUtils.clamp(cursor.clone().sub(sa).dot(delta)/delta.lengthSq(),0,1);
+   const d=sa.clone().addScaledVector(delta,t).distanceTo(cursor);
+   if(d>=edgeDistance)continue;
+   const point=a.clone().lerp(b,(t/zb)/((1-t)/za+t/zb));
+   if(measurePointVisible(point,targets)&&[a,b].every(v=>measurePointVisible(v,targets))){
+    edgeDistance=d;bestEdge={hit:{object,point},snap:{point,kind:'ребро',segment:[a,b]}};
+   }
+  }
+ }
+ return bestPoint||bestEdge;
 }
 function nearMeasureCorner(x,y){const rect=renderer.domElement.getBoundingClientRect();const targets=parts.filter(p=>!p.hidden).flatMap(p=>p.meshes.filter(visibleForMeasure));let best=null,distance=measureSnapRadius,depth=Infinity;for(const p of parts){if(p.hidden||!p.meshes.some(visibleForMeasure)||!p.edge?.isLineSegments)continue;const edge=p.edge;edge.updateWorldMatrix(true,false);const pos=edge.geometry.attributes.position;for(let i=0;i<pos.count;i++){const point=new THREE.Vector3().fromBufferAttribute(pos,i).applyMatrix4(edge.matrixWorld),q=point.clone().project(camera);if(Math.abs(q.z)>1)continue;const d=Math.hypot(rect.left+(q.x+1)*rect.width/2-x,rect.top+(1-q.y)*rect.height/2-y);if((d<distance-.5||(Math.abs(d-distance)<.5&&q.z<depth))&&measurePointVisible(point,targets)){best={point,object:p.meshes.find(visibleForMeasure)};distance=d;depth=q.z;}}}return best;}
 window.addEventListener('keydown',e=>{
