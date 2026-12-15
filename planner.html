@@ -127,6 +127,12 @@ main{padding:10px 6px}nav{gap:5px;margin-bottom:9px}nav button{font-size:12px;pa
 .inspector-reconcile-number{font:700 14px ui-monospace,monospace}
 .inspector-reconcile-card{margin-top:5px}
 .inspector-reconcile-card+.inspector-reconcile-card{border-top:1px solid var(--line);padding-top:5px}
+.inspector-material-block{margin-top:7px}
+.inspector-materials{list-style:none;padding:0;margin:4px 0}
+.inspector-materials li{padding:4px 6px;border-radius:4px}
+.inspector-materials li+li{margin-top:2px}
+.inspector-material-match{background:#edf5ee;border-left:3px solid #4e8060}
+.inspector-material-block summary{cursor:pointer}
 .inspector-batch-item p{margin:3px 0}
 .inspector-batch-item article+article{margin-top:6px;padding-top:6px}
 .inspector-view main>.notice{margin-top:10px;padding:8px;font-size:11px}
@@ -398,9 +404,10 @@ function inspectOrderNumbers(data,query,scope='all'){
  }
  return hits.sort((a,b)=>Number(a.archived)-Number(b.archived)||a.order.localeCompare(b.order,'uk')||a.rowIndex-b.rowIndex);
 }
+function isHardwareCostRow(row){return /фурнітур/iu.test(String(row?.name??''));}
 function viewerOrderNumbers(rows){
  const numbers=row=>String(row?.number??'').match(/\b\d{4,12}\b/g)||[];
- const hardware=rows.filter(row=>/фурнітур/iu.test(String(row?.name??''))).flatMap(numbers);
+ const hardware=rows.filter(isHardwareCostRow).flatMap(numbers);
  return [...new Set(hardware.length?hardware:rows.flatMap(numbers))];
 }
 function parseHardwareCSV(text){
@@ -599,12 +606,15 @@ function inspectorBatchVerdict(missing){
  const noun=lastTwo>=11&&lastTwo<=14?'замовлень':last===1?'замовлення':last>=2&&last<=4?'замовлення':'замовлень';
  return 'Не знайдено '+missing+' '+noun;
 }
+function inspectorCostNumbers(row){
+ return String(row?.number??'').normalize('NFKC').match(/\d+/g)||[];
+}
 function reconcileInspectorNumbers(data,numbers){
  const current=new Map(),input=new Set(numbers);
  for(const order of data){
   if(!order||order.archived||order.standalone||order.id===DAY_NOTES_ID)continue;
   for(const row of order.costs?.rows||[]){
-   for(const number of String(row?.number??'').normalize('NFKC').match(/\d+/g)||[]){
+   for(const number of inspectorCostNumbers(row)){
     if(!current.has(number))current.set(number,new Map());
     current.get(number).set(order.id,order);
    }
@@ -616,6 +626,29 @@ function reconcileInspectorNumbers(data,numbers){
   onlyPlan:[...current.keys()].filter(number=>!input.has(number)).sort((a,b)=>a.localeCompare(b,'uk',{numeric:true})),
   current
  };
+}
+function inspectorReconcileMaterials(costs,number){
+ const rows=(costs?.rows||[]).filter((row,index)=>row&&costRowState(row,index).active);
+ const hardware=costs?.viyarHardware||[];
+ if(!rows.length&&!hardware.length)return '<p class="muted">Матеріали та витрати не заповнено</p>';
+ const items=rows.map(row=>{
+  const isMatch=inspectorCostNumbers(row).includes(number);
+  const amount=String(row.amount??'').trim();
+  const fields=[
+   row.detail,
+   row.number?'№ '+row.number:'',
+   amount&&Number.isFinite(Number(amount))?money(Number(amount),row.currency||costs.currency||'CZK'):''
+  ].filter(Boolean);
+  return '<li'+(isMatch?' class="inspector-material-match"':'')+'><b>'+esc(row.name||'Матеріал')+'</b>'+
+   (isHardwareCostRow(row)?' <span class="tag">Фурнітура</span>':'')+
+   (fields.length?'<p>'+fields.map(esc).join(' · ')+'</p>':'')+'</li>';
+ }).join('');
+ const specification=hardware.length?'<details><summary>Фурнітура ВіЯр ('+hardware.length+')</summary><ul class="inspector-materials">'+
+  hardware.map(item=>'<li>'+esc(item.name)+
+   (item.article?' · арт. '+esc(item.article):'')+
+   (item.count!==''&&item.count!=null?' · '+esc(item.count)+' шт.':'')+'</li>').join('')+'</ul></details>':'';
+ return '<div class="inspector-material-block"><b>Матеріали та витрати</b>'+
+  (items?'<ul class="inspector-materials">'+items+'</ul>':'')+specification+'</div>';
 }
 function inspectorReconcileRow(number,cards){
  const heading='<strong class="inspector-reconcile-number">'+esc(number)+'</strong>';
@@ -629,7 +662,7 @@ function inspectorReconcileRow(number,cards){
   ].filter(Boolean);
   return '<div class="inspector-reconcile-card"><b>'+esc(title)+'</b>'+
    (order.groupName&&order.groupName!==title?'<p>'+esc(order.groupName)+'</p>':'')+
-   (fields.length?'<p class="muted">'+fields.map(esc).join(' · ')+'</p>':'')+'</div>';
+   (fields.length?'<p class="muted">'+fields.map(esc).join(' · ')+'</p>':'')+inspectorReconcileMaterials(order.costs,number)+'</div>';
  }).join('');
  return '<li>'+heading+details+'</li>';
 }
