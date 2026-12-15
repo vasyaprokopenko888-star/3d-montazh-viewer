@@ -644,7 +644,6 @@ function inspectorReconcileRow(number,cards){
   const costs=order.costs||{};
   const rows=(costs.rows||[]).filter((row,index)=>row&&costRowState(row,index).active);
   const matched=rows.filter(row=>inspectorCostNumbers(row).includes(number));
-  const other=rows.filter(row=>!matched.includes(row));
   const hardware=costs.viyarHardware||[];
   const fields=[
    order.client?'Клієнт · '+order.client:'',
@@ -654,23 +653,24 @@ function inspectorReconcileRow(number,cards){
   return '<div class="inspector-reconcile-card"><p><b>Замовлення:</b> '+esc(title||'Не вказано')+'</p>'+
    matched.map(row=>inspectorReconcileMaterial(row,costs)).join('')+
    (fields.length?'<p class="muted">'+fields.map(esc).join(' · ')+'</p>':'')+
-   (other.length?'<details><summary>Інші матеріали та витрати ('+other.length+')</summary><ul class="inspector-materials">'+
-    other.map(row=>'<li>'+inspectorReconcileMaterial(row,costs)+(row.number?'<p>№ '+esc(row.number)+'</p>':'')+'</li>').join('')+'</ul></details>':'')+
    (hardware.length?'<details><summary>Фурнітура ВіЯр ('+hardware.length+')</summary><ul class="inspector-materials">'+
     hardware.map(item=>'<li>'+esc(item.name)+(item.article?' · арт. '+esc(item.article):'')+
      (item.count!==''&&item.count!=null?' · '+esc(item.count)+' шт.':'')+'</li>').join('')+'</ul></details>':'')+'</div>';
  }).join('');
  return '<li>'+heading+details+'</li>';
 }
-function printInspectorReconciliation(){
+const inspectorReportTitle='Звірка замовлень — Майстер План';
+function inspectorReportSnapshot(){
  const results=$('#inspectorBatchResults');
- if(orderInspectorState.batchSearched!=='reconcile'||!results?.children.length)return;
-
+ if(orderInspectorState.batchSearched!=='reconcile'||!results?.children.length)return null;
  const report=results.cloneNode(true);
- for(const details of report.querySelectorAll('details'))details.open=true;
- const heading='Звірка замовлень — Майстер План';
- const summary=esc($('#inspectorBatchSummary').textContent);
- const date=esc(new Date().toLocaleDateString('uk-UA'));
+ report.querySelectorAll('details').forEach(section=>section.remove());
+ return {report,summary:$('#inspectorBatchSummary').textContent,date:new Date().toLocaleDateString('uk-UA')};
+}
+function printInspectorReconciliation(){
+ const snapshot=inspectorReportSnapshot();
+ if(!snapshot)return;
+ const {report,summary,date}=snapshot;
  const frame=document.createElement('iframe');
  frame.id='inspectorPrintFrame';
  frame.setAttribute('aria-hidden','true');
@@ -683,18 +683,95 @@ function printInspectorReconciliation(){
   output.focus();
   output.print();
  };
- frame.srcdoc='<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>'+heading+'</title><style>'+
+ frame.srcdoc='<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>'+inspectorReportTitle+'</title><style>'+
   '@page{size:A4;margin:14mm}body{font:11pt/1.4 system-ui,sans-serif;color:#111;overflow-wrap:anywhere}'+
   'h1{font-size:19pt;margin:0 0 4pt}h2,h3{break-after:avoid;margin:12pt 0 5pt}p{margin:2pt 0}'+
-  '.inspector-reconcile-list,.inspector-materials{list-style:none;padding:0;margin:0}'+
+  '.inspector-reconcile-list{list-style:none;padding:0;margin:0}'+
   '.inspector-reconcile-list>li{border-top:1px solid #ccc;padding:6pt 0;break-inside:avoid}'+
   '.inspector-reconcile-number{display:block;font-size:12pt;margin-bottom:3pt}'+
-  '.inspector-reconcile-card+.inspector-reconcile-card{margin-top:5pt}details{margin-top:4pt}'+
-  '.inspector-materials{padding-left:10pt}.inspector-materials li{margin-top:3pt}'+
-  '</style></head><body><h1>'+heading+'</h1><p>'+date+'</p><p>'+summary+'</p>'+
+  '.inspector-reconcile-card+.inspector-reconcile-card{margin-top:5pt}'+
+  '</style></head><body><h1>'+inspectorReportTitle+'</h1><p>'+esc(date)+'</p><p>'+esc(summary)+'</p>'+
   report.outerHTML+'</body></html>';
  $('#inspectorPrintFrame')?.remove();
  document.body.append(frame);
+}
+let inspectorPdfAssets=null;
+function loadInspectorPdfAssets(){
+ if(inspectorPdfAssets)return inspectorPdfAssets;
+ const loadFont=async name=>{
+  const response=await fetch('assets/reconcile-pdf/'+name);
+  if(!response.ok)throw Error('Не вдалося завантажити шрифт PDF.');
+  const font=await response.blob();
+  return new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(reader.result.split(',')[1]);
+   reader.onerror=()=>reject(reader.error);
+   reader.readAsDataURL(font);
+  });
+ };
+ const library=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.src='assets/reconcile-pdf/jspdf.umd.min.js';
+  script.onload=()=>window.jspdf?.jsPDF?resolve(window.jspdf.jsPDF):reject(Error('Не вдалося завантажити модуль PDF.'));
+  script.onerror=()=>{script.remove();reject(Error('Не вдалося завантажити модуль PDF.'));};
+  document.head.append(script);
+ });
+ inspectorPdfAssets=Promise.all([library,loadFont('DejaVuSans.ttf'),loadFont('DejaVuSans-Bold.ttf')]).catch(error=>{
+  inspectorPdfAssets=null;
+  throw error;
+ });
+ return inspectorPdfAssets;
+}
+async function saveInspectorReconciliationPdf(){
+ const snapshot=inspectorReportSnapshot();
+ if(!snapshot)return;
+ const button=$('#inspectorSavePdf');
+ button.disabled=true;
+ try{
+  const [Pdf,regular,bold]=await loadInspectorPdfAssets();
+  const pdf=new Pdf({format:'a4',unit:'mm',compress:true,putOnlyUsedFonts:true});
+  pdf.addFileToVFS('DejaVuSans.ttf',regular);
+  pdf.addFileToVFS('DejaVuSans-Bold.ttf',bold);
+  pdf.addFont('DejaVuSans.ttf','DejaVu','normal');
+  pdf.addFont('DejaVuSans-Bold.ttf','DejaVu','bold');
+  pdf.setProperties({title:inspectorReportTitle});
+  const margin=14, width=182, bottom=283;
+  let y=margin;
+  const keepSpace=height=>{
+   if(y+height<=bottom)return;
+   pdf.addPage();
+   y=margin;
+  };
+  const write=(text,size=10,style='normal')=>{
+   pdf.setFont('DejaVu',style);
+   pdf.setFontSize(size);
+   const step=size*.45;
+   const lines=pdf.splitTextToSize(text,width);
+   for(const line of lines){
+    keepSpace(step);
+    y+=step;
+    pdf.text(line,margin,y);
+   }
+  };
+  write(inspectorReportTitle,17,'bold');
+  write(snapshot.date);
+  write(snapshot.summary);
+  for(const section of snapshot.report.children){
+   keepSpace(24);
+   y+=4;
+   write(section.querySelector('h3').textContent,13,'bold');
+   const entries=section.querySelectorAll('.inspector-reconcile-list>li');
+   if(!entries.length)write('Немає номерів');
+   for(const entry of entries){
+    keepSpace(16);
+    y+=3;
+    write(entry.querySelector('.inspector-reconcile-number').textContent,12,'bold');
+    for(const line of entry.querySelectorAll('p'))write(line.textContent);
+   }
+  }
+  pdf.save('zvirka-zamovlen-'+new Date().toISOString().slice(0,10)+'.pdf');
+ }catch(error){toast(error.message||'Не вдалося зберегти PDF.');}
+ finally{button.disabled=false;}
 }
 function renderInspectorBatch(){
  if(view!=='inspector'||!$('#inspectorBatchResults'))return;
@@ -722,7 +799,7 @@ function renderInspectorBatch(){
 }
 function mountInspectorScreenshot(){
  const state=orderInspectorState,section=document.createElement('section');section.className='inspector-screenshot';
- section.innerHTML='<div class="inspector-capture"><h3>Зчитати зі скріншота</h3><p class="hint">Виберіть один або кілька файлів чи вставляйте скриншоти через Ctrl + V. Зображення обробляються на пристрої.</p><div class="row"><button type="button" id="inspectorPickImage">Вибрати скриншоти…</button><button type="button" id="inspectorCancelOcr" hidden>Скасувати зчитування</button><input id="inspectorImageFile" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp" hidden></div><div id="inspectorPasteArea" tabindex="0" role="group" aria-label="Область вставлення скріншота">Вставити скріншот: Ctrl + V</div><p id="inspectorOcrStatus" role="status" aria-live="polite"></p><img id="inspectorPreview" class="inspector-preview" alt="Скріншот для зчитування номерів" hidden></div><div class="inspector-review"><label>Номери — перевірте та виправте<textarea id="inspectorBatchNumbers" rows="3" spellcheck="false" placeholder="141946&#10;142103&#10;141936"></textarea></label><p class="hint">Один номер у рядку · Повтори об’єднуються</p><div class="row"><button type="button" id="inspectorReconcile" class="primary">Звірити з Майстер Планом</button><button type="button" id="inspectorCheckBatch">Знайти у витратах</button><button type="button" id="inspectorClearBatch">Очистити список</button></div><p id="inspectorBatchSummary" role="status" aria-live="polite"></p><div id="inspectorPrintActions" hidden><div class="row"><button type="button" id="inspectorPrint">Друк</button><button type="button" id="inspectorSavePdf">Зберегти PDF</button></div><p class="hint">Для PDF виберіть «Зберегти як PDF» у вікні друку.</p></div></div><div id="inspectorBatchResults"></div>';
+ section.innerHTML='<div class="inspector-capture"><h3>Зчитати зі скріншота</h3><p class="hint">Виберіть один або кілька файлів чи вставляйте скриншоти через Ctrl + V. Зображення обробляються на пристрої.</p><div class="row"><button type="button" id="inspectorPickImage">Вибрати скриншоти…</button><button type="button" id="inspectorCancelOcr" hidden>Скасувати зчитування</button><input id="inspectorImageFile" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp" hidden></div><div id="inspectorPasteArea" tabindex="0" role="group" aria-label="Область вставлення скріншота">Вставити скріншот: Ctrl + V</div><p id="inspectorOcrStatus" role="status" aria-live="polite"></p><img id="inspectorPreview" class="inspector-preview" alt="Скріншот для зчитування номерів" hidden></div><div class="inspector-review"><label>Номери — перевірте та виправте<textarea id="inspectorBatchNumbers" rows="3" spellcheck="false" placeholder="141946&#10;142103&#10;141936"></textarea></label><p class="hint">Один номер у рядку · Повтори об’єднуються</p><div class="row"><button type="button" id="inspectorReconcile" class="primary">Звірити з Майстер Планом</button><button type="button" id="inspectorCheckBatch">Знайти у витратах</button><button type="button" id="inspectorClearBatch">Очистити список</button></div><p id="inspectorBatchSummary" role="status" aria-live="polite"></p><div id="inspectorPrintActions" hidden><div class="row"><button type="button" id="inspectorPrint">Друк</button><button type="button" id="inspectorSavePdf">Зберегти PDF</button></div></div></div><div id="inspectorBatchResults"></div>';
  $('.inspector-panel').append(section);$('#inspectorBatchNumbers').value=state.batch;$('#inspectorOcrStatus').textContent=state.ocrStatus;
  if(state.preview){$('#inspectorPreview').src=state.preview;$('#inspectorPreview').hidden=false;}
  $('#inspectorPickImage').onclick=()=>$('#inspectorImageFile').click();
@@ -730,7 +807,7 @@ function mountInspectorScreenshot(){
  $('#inspectorCancelOcr').onclick=()=>cancelInspectorOcr();
  $('#inspectorBatchNumbers').oninput=e=>{state.batch=e.target.value;state.batchSearched=false;renderInspectorBatch();};
  $('#inspectorPrint').onclick=printInspectorReconciliation;
- $('#inspectorSavePdf').onclick=printInspectorReconciliation;
+ $('#inspectorSavePdf').onclick=saveInspectorReconciliationPdf;
  $('#inspectorReconcile').onclick=()=>{state.batch=$('#inspectorBatchNumbers').value;state.batchSearched='reconcile';renderInspectorBatch();};
  $('#inspectorCheckBatch').onclick=()=>{state.batch=$('#inspectorBatchNumbers').value;state.batchSearched=true;renderInspectorBatch();};
  $('#inspectorClearBatch').onclick=()=>{cancelInspectorOcr();state.batch='';state.batchSearched=false;state.preview='';state.ocrStatus='';$('#inspectorBatchNumbers').value='';$('#inspectorPreview').hidden=true;$('#inspectorPreview').removeAttribute('src');$('#inspectorOcrStatus').textContent='';renderInspectorBatch();};
