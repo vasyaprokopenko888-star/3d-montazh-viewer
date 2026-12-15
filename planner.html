@@ -662,9 +662,43 @@ function inspectorReconcileRow(number,cards){
  }).join('');
  return '<li>'+heading+details+'</li>';
 }
+function printInspectorReconciliation(){
+ const results=$('#inspectorBatchResults');
+ if(orderInspectorState.batchSearched!=='reconcile'||!results?.children.length)return;
+
+ const report=results.cloneNode(true);
+ for(const details of report.querySelectorAll('details'))details.open=true;
+ const heading='Звірка замовлень — Майстер План';
+ const summary=esc($('#inspectorBatchSummary').textContent);
+ const date=esc(new Date().toLocaleDateString('uk-UA'));
+ const frame=document.createElement('iframe');
+ frame.id='inspectorPrintFrame';
+ frame.setAttribute('aria-hidden','true');
+ frame.tabIndex=-1;
+ frame.style.cssText='position:fixed;width:0;height:0;border:0';
+ frame.onload=()=>{
+  const output=frame.contentWindow;
+  if(!output)return;
+  output.addEventListener('afterprint',()=>frame.remove(),{once:true});
+  output.focus();
+  output.print();
+ };
+ frame.srcdoc='<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>'+heading+'</title><style>'+
+  '@page{size:A4;margin:14mm}body{font:11pt/1.4 system-ui,sans-serif;color:#111;overflow-wrap:anywhere}'+
+  'h1{font-size:19pt;margin:0 0 4pt}h2,h3{break-after:avoid;margin:12pt 0 5pt}p{margin:2pt 0}'+
+  '.inspector-reconcile-list,.inspector-materials{list-style:none;padding:0;margin:0}'+
+  '.inspector-reconcile-list>li{border-top:1px solid #ccc;padding:6pt 0;break-inside:avoid}'+
+  '.inspector-reconcile-number{display:block;font-size:12pt;margin-bottom:3pt}'+
+  '.inspector-reconcile-card+.inspector-reconcile-card{margin-top:5pt}details{margin-top:4pt}'+
+  '.inspector-materials{padding-left:10pt}.inspector-materials li{margin-top:3pt}'+
+  '</style></head><body><h1>'+heading+'</h1><p>'+date+'</p><p>'+summary+'</p>'+
+  report.outerHTML+'</body></html>';
+ $('#inspectorPrintFrame')?.remove();
+ document.body.append(frame);
+}
 function renderInspectorBatch(){
  if(view!=='inspector'||!$('#inspectorBatchResults'))return;
- const state=orderInspectorState,{numbers,invalid}=inspectorBatchEntries(state.batch),summary=$('#inspectorBatchSummary'),results=$('#inspectorBatchResults');results.replaceChildren();delete summary.dataset.result;
+ const state=orderInspectorState,{numbers,invalid}=inspectorBatchEntries(state.batch),summary=$('#inspectorBatchSummary'),results=$('#inspectorBatchResults');results.replaceChildren();delete summary.dataset.result;$('#inspectorPrintActions').hidden=true;
  if(!state.batchSearched){summary.textContent=numbers.length?'Номерів у списку: '+numbers.length+'. Перевірте розпізнані цифри перед пошуком.':'Завантажте скріншот або введіть номери — по одному в рядку.';return;}
  if(invalid.length){summary.textContent='Виправте рядки з невірним номером: '+invalid.join(', ')+'. Пошук ще не виконано.';return;}
  if(!numbers.length){summary.textContent='Спочатку додайте хоча б один номер.';return;}
@@ -672,6 +706,7 @@ function renderInspectorBatch(){
  if(cloudRevision===null){summary.textContent='Дані ще не завантажено. Увійдіть і натисніть «Оновити дані».';return;}
  if(state.batchSearched==='reconcile'){
   const {matched,onlyInput,onlyPlan,current}=reconcileInspectorNumbers(orders,numbers);
+  $('#inspectorPrintActions').hidden=false;
   summary.textContent='Звірено з усіма неархівними замовленнями. Збігаються: '+matched.length+'. Лише у вашому списку: '+onlyInput.length+'. Лише в Майстер Плані: '+onlyPlan.length+'.';
   summary.dataset.result=onlyInput.length||onlyPlan.length?'missing':'complete';
   const sections=[['Збігаються',matched],['Лише у вашому списку',onlyInput],['Лише в Майстер Плані',onlyPlan]];
@@ -687,13 +722,15 @@ function renderInspectorBatch(){
 }
 function mountInspectorScreenshot(){
  const state=orderInspectorState,section=document.createElement('section');section.className='inspector-screenshot';
- section.innerHTML='<div class="inspector-capture"><h3>Зчитати зі скріншота</h3><p class="hint">Виберіть один або кілька файлів чи вставляйте скриншоти через Ctrl + V. Зображення обробляються на пристрої.</p><div class="row"><button type="button" id="inspectorPickImage">Вибрати скриншоти…</button><button type="button" id="inspectorCancelOcr" hidden>Скасувати зчитування</button><input id="inspectorImageFile" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp" hidden></div><div id="inspectorPasteArea" tabindex="0" role="group" aria-label="Область вставлення скріншота">Вставити скріншот: Ctrl + V</div><p id="inspectorOcrStatus" role="status" aria-live="polite"></p><img id="inspectorPreview" class="inspector-preview" alt="Скріншот для зчитування номерів" hidden></div><div class="inspector-review"><label>Номери — перевірте та виправте<textarea id="inspectorBatchNumbers" rows="3" spellcheck="false" placeholder="141946&#10;142103&#10;141936"></textarea></label><p class="hint">Один номер у рядку · Повтори об’єднуються</p><div class="row"><button type="button" id="inspectorReconcile" class="primary">Звірити з Майстер Планом</button><button type="button" id="inspectorCheckBatch">Знайти у витратах</button><button type="button" id="inspectorClearBatch">Очистити список</button></div><p id="inspectorBatchSummary" role="status" aria-live="polite"></p></div><div id="inspectorBatchResults"></div>';
+ section.innerHTML='<div class="inspector-capture"><h3>Зчитати зі скріншота</h3><p class="hint">Виберіть один або кілька файлів чи вставляйте скриншоти через Ctrl + V. Зображення обробляються на пристрої.</p><div class="row"><button type="button" id="inspectorPickImage">Вибрати скриншоти…</button><button type="button" id="inspectorCancelOcr" hidden>Скасувати зчитування</button><input id="inspectorImageFile" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp" hidden></div><div id="inspectorPasteArea" tabindex="0" role="group" aria-label="Область вставлення скріншота">Вставити скріншот: Ctrl + V</div><p id="inspectorOcrStatus" role="status" aria-live="polite"></p><img id="inspectorPreview" class="inspector-preview" alt="Скріншот для зчитування номерів" hidden></div><div class="inspector-review"><label>Номери — перевірте та виправте<textarea id="inspectorBatchNumbers" rows="3" spellcheck="false" placeholder="141946&#10;142103&#10;141936"></textarea></label><p class="hint">Один номер у рядку · Повтори об’єднуються</p><div class="row"><button type="button" id="inspectorReconcile" class="primary">Звірити з Майстер Планом</button><button type="button" id="inspectorCheckBatch">Знайти у витратах</button><button type="button" id="inspectorClearBatch">Очистити список</button></div><p id="inspectorBatchSummary" role="status" aria-live="polite"></p><div id="inspectorPrintActions" hidden><div class="row"><button type="button" id="inspectorPrint">Друк</button><button type="button" id="inspectorSavePdf">Зберегти PDF</button></div><p class="hint">Для PDF виберіть «Зберегти як PDF» у вікні друку.</p></div></div><div id="inspectorBatchResults"></div>';
  $('.inspector-panel').append(section);$('#inspectorBatchNumbers').value=state.batch;$('#inspectorOcrStatus').textContent=state.ocrStatus;
  if(state.preview){$('#inspectorPreview').src=state.preview;$('#inspectorPreview').hidden=false;}
  $('#inspectorPickImage').onclick=()=>$('#inspectorImageFile').click();
  $('#inspectorImageFile').onchange=e=>{const files=Array.from(e.target.files||[]);e.target.value='';readInspectorScreenshots(files);};
  $('#inspectorCancelOcr').onclick=()=>cancelInspectorOcr();
  $('#inspectorBatchNumbers').oninput=e=>{state.batch=e.target.value;state.batchSearched=false;renderInspectorBatch();};
+ $('#inspectorPrint').onclick=printInspectorReconciliation;
+ $('#inspectorSavePdf').onclick=printInspectorReconciliation;
  $('#inspectorReconcile').onclick=()=>{state.batch=$('#inspectorBatchNumbers').value;state.batchSearched='reconcile';renderInspectorBatch();};
  $('#inspectorCheckBatch').onclick=()=>{state.batch=$('#inspectorBatchNumbers').value;state.batchSearched=true;renderInspectorBatch();};
  $('#inspectorClearBatch').onclick=()=>{cancelInspectorOcr();state.batch='';state.batchSearched=false;state.preview='';state.ocrStatus='';$('#inspectorBatchNumbers').value='';$('#inspectorPreview').hidden=true;$('#inspectorPreview').removeAttribute('src');$('#inspectorOcrStatus').textContent='';renderInspectorBatch();};
